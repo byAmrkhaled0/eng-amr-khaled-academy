@@ -5,7 +5,8 @@ const {gradeFillAnswer}=require('./lib/fill-answer');
 const zlib = require('zlib');
 const admin = require('firebase-admin');
 const { version: PLATFORM_VERSION } = require('./package.json');
-const { money, paymentStatus, paymentTotals, paymentPeriodStatus, resolveExpectedAmount } = require('./payment-domain');
+const { money, paymentStatus, paymentTotals, paymentPeriodStatus, resolveExpectedAmount, reviewPaymentState, resolvePaymentState, resolvePricedPaymentState, aggregatePaymentState, combinePaymentStates, canCollectPayment } = require('./payment-domain');
+const { parseCoursePrice, coursePriceSnapshot, resolveCoursePrice, hasLockedPayment } = require('./lib/course-pricing');
 const { onCall, onRequest, HttpsError } = require('firebase-functions/v2/https');
 const { onDocumentCreated, onDocumentWritten } = require('firebase-functions/v2/firestore');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
@@ -28,7 +29,8 @@ const {
   homeworkLockId,
   submissionIdForAttempt,
   decideHomeworkAttempt,
-  publicHomeworkProjection
+  publicHomeworkProjection,
+  objectiveIndex
 } = require('./lib/homework-domain');
 const {
   normalizeUnifiedResults,
@@ -560,6 +562,7 @@ function paymentLegacyMirrorWrites(tx, student, summary, paymentDate) {
   invalidateStudentReportInTransaction(tx, studentCode, summary.academicYear, summary.month, 'payment-updated');
 }
 
+const { resolvePaymentPeriod,periodQuery,periodDocuments } = require('./lib/payment-period');
 const { buildPaymentDashboard } = require('./lib/payment-dashboard');
 const paymentDashboardCache=new Map();
 const paymentDashboardInFlight=new Map();
@@ -569,6 +572,45 @@ function invalidatePaymentDashboardCache(){
   paymentDashboardCache.clear();
   paymentDashboardInFlight.clear();
 }
+// Update only explicitly edited courses. A field-level map replacement removes
+// equivalent legacy aliases without deleting unrelated settings or ledger data.
+exports.saveCoursePricesAdmin = onCall(CALLABLE_OPTIONS, async request => {
+  const staff = await requireStaff(request, ['admin']);
+  const changes = request.data?.changes;
+  if (!Array.isArray(changes) || !changes.length || changes.length > ACADEMIC_GRADES.length)
+    throw new HttpsError('invalid-argument', 'تغييرات الأسعار غير صالحة.');
+  const seen = new Set();
+  const edits = changes.map(change => {
+    if (!change || !isSupportedAcademicGrade(change.course)) throw new HttpsError('invalid-argument', 'المسار غير صالح.');
+    const course = canonicalAcademicLabel(change.course), amount = parseCoursePrice(change.amount);
+    if (seen.has(course) || amount === null || (amount === 0 && change.free !== true) || (amount > 0 && change.free === true))
+      throw new HttpsError('invalid-argument', 'أدخل سعرًا صالحًا أو اختر أن المسار مجاني صراحةً.');
+    seen.add(course);
+    return { course, amount, free: change.free === true, expected: change.expected };
+  });
+  const ref = db.collection('settings').doc('platform');
+  let result;
+  await db.runTransaction(async tx => {
+    const snap = await tx.get(ref), data = snap.data() || {};
+    const prices = { ...(data.coursePrices || {}) }, modes = { ...(data.coursePriceModes || {}) };
+    for (const edit of edits) {
+      const current = coursePriceSnapshot(prices, modes, edit.course, sameAcademicValue);
+      if (JSON.stringify(current) !== JSON.stringify(edit.expected))
+        throw new HttpsError('aborted', 'اتغير سعر المسار عند مسؤول آخر. حدّث الأسعار وراجعها قبل الحفظ.');
+      for (const key of Object.keys(prices)) if (sameAcademicValue(key, edit.course)) delete prices[key];
+      for (const key of Object.keys(modes)) if (sameAcademicValue(key, edit.course)) delete modes[key];
+      prices[edit.course] = edit.amount;
+      if (edit.free) modes[edit.course] = 'free';
+    }
+    const fields = { coursePrices: prices, coursePriceModes: modes, updatedAt: FieldValue.serverTimestamp() };
+    if (snap.exists) tx.update(ref, fields); else tx.set(ref, fields);
+    tx.set(db.collection('activityLog').doc(), paymentAudit(staff, 'تحديث أسعار المسارات', { courses: edits.map(e => e.course) }));
+    tx.set(db.doc('_system/report_content'), {version:FieldValue.increment(1),updatedAt:FieldValue.serverTimestamp()}, {merge:true});
+    result = { coursePrices: prices, coursePriceModes: modes };
+  });
+  invalidatePaymentDashboardCache();
+  return result;
+});
 exports.getPaymentDashboard = onCall({...CALLABLE_OPTIONS,timeoutSeconds:60,memory:'512MiB'}, async request => {
   await requireStaff(request);
   const body=request.data||{},filters={month:text(body.month,40)||'all',academicYear:text(body.academicYear,30)||'all',grade:text(body.grade,100)||'all',status:['paid','partial','unpaid'].includes(body.status)?body.status:'all',query:text(body.query,100)};
@@ -579,14 +621,15 @@ exports.getPaymentDashboard = onCall({...CALLABLE_OPTIONS,timeoutSeconds:60,memo
     let loading=paymentDashboardInFlight.get(cacheKey);
     // A force request may join another force load, but never an older ordinary
     // load. Per-entry identity prevents that older load from winning the race.
-    if(!loading||(body.force===true&&!loading.force)){
-      loading={generation:paymentDashboardGeneration,force:body.force===true};
+    const refreshToken=body.force===true?text(body.refreshToken,100):'';
+    if(!loading||(body.force===true&&(!loading.force||(refreshToken&&loading.refreshToken!==refreshToken)))){
+      loading={generation:paymentDashboardGeneration,force:body.force===true,refreshToken};
       const entry=loading;
       entry.promise=Promise.resolve().then(async()=>{
         const scope=q=>{if(filters.month!=='all')q=q.where('month','==',filters.month);if(filters.academicYear!=='all')q=q.where('academicYear','==',filters.academicYear);return q;};
         const [students,summaries,today,settings]=await Promise.all([fetchAllCollectionDocuments('students'),fetchAllCollectionDocuments('monthly_payments',scope),fetchAllCollectionDocuments('payment_transactions',q=>scope(q).where('paymentDate','==',dashboardDate).where('status','==','active')),db.collection('settings').doc('platform').get()]);
         const rows=result=>result.docs.map(doc=>({id:doc.id,...doc.data()}));
-        const data={at:Date.now(),students:rows(students),summaries:rows(summaries),todayTransactions:rows(today),prices:settings.data()?.coursePrices||{}};
+        const data={at:Date.now(),students:rows(students),summaries:rows(summaries),todayTransactions:rows(today),prices:settings.data()?.coursePrices||{},modes:settings.data()?.coursePriceModes||{}};
         if(entry.generation===paymentDashboardGeneration&&paymentDashboardInFlight.get(cacheKey)===entry){
           if(paymentDashboardCache.size>=8)paymentDashboardCache.clear();paymentDashboardCache.set(cacheKey,data);
         }
@@ -598,13 +641,44 @@ exports.getPaymentDashboard = onCall({...CALLABLE_OPTIONS,timeoutSeconds:60,memo
     }
     cached=await loading.promise;
   }
-  const result=buildPaymentDashboard({...cached,filters,canonical:canonicalAcademicLabel});
+  let result=buildPaymentDashboard({...cached,filters,canonical:canonicalAcademicLabel});
+  // Query only students whose selected ledger needs review. Share identical
+  // requests across cached views without scanning the entire receipt ledger.
+  if(result.totals.reviewCount){
+    const codes=[...new Set(result.rows.filter(row=>row.status==='review').map(row=>row.student.studentCode))].sort();
+    const key=JSON.stringify(codes);
+    if(!cached.reviewReceiptRequests)cached.reviewReceiptRequests=new Map();
+    let pending=cached.reviewReceiptRequests.get(key);
+    if(!pending){
+      pending=(async()=>{
+        const receipts=[];
+        for(let i=0;i<codes.length;i+=30){
+          const batch=codes.slice(i,i+30);
+          const snap=await fetchAllCollectionDocuments('payment_transactions',q=>q.where('studentCode','in',batch));
+          receipts.push(...snap.docs.map(doc=>({...doc.data(),id:doc.id})).filter(r=>
+            r.status==='active'&&(filters.month==='all'||r.month===filters.month)&&
+            (filters.academicYear==='all'||r.academicYear===filters.academicYear)));
+        }
+        return receipts;
+      })().catch(error=>{cached.reviewReceiptRequests.delete(key);throw error;});
+      if(cached.reviewReceiptRequests.size>=8)cached.reviewReceiptRequests.clear();
+      cached.reviewReceiptRequests.set(key,pending);
+    }
+    result=buildPaymentDashboard({...cached,periodTransactions:await pending,filters,canonical:canonicalAcademicLabel});
+  }
   const after=text(body.cursor,500),pageSize=40,rows=result.rows.filter(row=>!after||row.key.localeCompare(after,'en')>0).slice(0,pageSize);
   return {...result,rows,nextCursor:rows.length===pageSize?rows.at(-1).key:null,generatedAt:new Date(cached.at).toISOString(),maxStalenessSeconds:15};
 });
 exports.getPaymentHistory = onCall(CALLABLE_OPTIONS, async request => {
   await requireStaff(request);
-  const body=request.data||{},studentCode=normalizeCode(body.studentCode),periodId=paymentPeriodId(studentCode,body.academicYear,body.month,body.course);
+  const body=request.data||{},studentCode=normalizeCode(body.studentCode);
+  if(!validLegacyOrStrongCode(studentCode)||!validPaymentAcademicYear(body.academicYear)||!PAYMENT_MONTH_NAMES.includes(body.month)||!text(body.course,100))
+    throw new HttpsError('invalid-argument','بيانات فترة الدفع غير صالحة.');
+  const records=periodDocuments(await periodQuery(db,studentCode,body.academicYear,body.month).get());
+  const resolved=resolvePaymentPeriod(records,body.course,sameAcademicValue);
+  if(resolved.state.status==='review')throw new HttpsError('failed-precondition','سجل الدفع يحتاج مراجعة يدوية.');
+  if(!resolved.record)return {rows:[],nextCursor:null};
+  const periodId=resolved.record.id;
   let query=db.collection('payment_transactions').where('periodId','==',periodId).orderBy(FieldPath.documentId()).limit(41);
   if(body.cursor)query=query.startAfter(text(body.cursor,100));
   const snap=await query.get(),docs=snap.docs.slice(0,40);
@@ -628,34 +702,46 @@ exports.createPaymentTransaction = onCall(CALLABLE_OPTIONS, async request => {
   const month = text(body.month || student.month, 40);
   const requestedCourse = text(body.course || student.grade, 100);
   const course = sameAcademicValue(requestedCourse, student.grade) ? text(canonicalAcademicLabel(student.grade),100) : text(canonicalAcademicLabel(requestedCourse),100);
-  const settingsSnap = await db.collection('settings').doc('platform').get().catch(() => null);
-  const savedPrices = settingsSnap?.data()?.coursePrices || {};
-  const configuredPriceKey = Object.keys(savedPrices).find(key => sameAcademicValue(key, course));
-  const configuredPrice = money(savedPrices[configuredPriceKey]);
-  const expectedAmount = configuredPriceKey === undefined ? money(body.expectedAmount) : configuredPrice;
   if (!validPaymentAcademicYear(academicYear) || !PAYMENT_MONTH_NAMES.includes(month) || !course) throw new HttpsError('failed-precondition', 'حدد الشهر والعام الدراسي وسعر الكورس أولًا.');
   const paidOn = validPaymentDate(body.paymentDate);
   const paymentMethod = validPaymentMethod(body.paymentMethod);
   if (!paidOn || !paymentMethod) throw new HttpsError('invalid-argument', 'تاريخ الدفع أو طريقة الدفع غير صالحين.');
-  const periodId = paymentPeriodId(studentCode, academicYear, month, course);
-  const summaryRef = db.collection('monthly_payments').doc(periodId);
+  const canonicalPeriodId = paymentPeriodId(studentCode, academicYear, month, course);
+  const canonicalRef = db.collection('monthly_payments').doc(canonicalPeriodId);
   const transactionRef = db.collection('payment_transactions').doc(hash(`${staff.uid}|${requestId}`).slice(0, 48));
   const requestFingerprint=hash(JSON.stringify({studentCode,academicYear,month,course,amount,paidOn,paymentMethod,notes:text(body.notes,1000),expectedAmount:money(body.expectedAmount)}));
   let result;
 
   await db.runTransaction(async tx => {
-    const [existingTransaction, summarySnap] = await Promise.all([tx.get(transactionRef), tx.get(summaryRef)]);
+    const [existingTransaction, canonicalSnap, periodSnap, settingsSnap] = await Promise.all([
+      tx.get(transactionRef), tx.get(canonicalRef), tx.get(periodQuery(db,studentCode,academicYear,month)), tx.get(db.collection('settings').doc('platform'))
+    ]);
     if (existingTransaction.exists) {
       const existing = existingTransaction.data();
       if(existing.requestFingerprint!==requestFingerprint)throw new HttpsError('already-exists','معرّف الطلب مستخدم لبيانات أخرى. راجع السجل وابدأ عملية جديدة.');
       if(existing.status!=='active')throw new HttpsError('failed-precondition','العملية السابقة ملغاة؛ ابدأ دفعة جديدة بمعرّف جديد.');
-      const summary=summarySnap.exists?summarySnap.data():{},duplicateExpected=money(summary.expectedAmount||existing.expectedAmount),duplicatePaid=money(summary.paidAmount||existing.amount),duplicateRemaining=Math.max(0,money(summary.remainingAmount??duplicateExpected-duplicatePaid));
+      const prior=existing.periodId===canonicalPeriodId?canonicalSnap:await tx.get(db.collection('monthly_payments').doc(existing.periodId));
+      const summary=prior.exists?prior.data():{},duplicateExpected=money(summary.expectedAmount||existing.expectedAmount),duplicatePaid=money(summary.paidAmount||existing.amount),duplicateRemaining=Math.max(0,money(summary.remainingAmount??duplicateExpected-duplicatePaid));
       result = { id: existingTransaction.id, duplicate: true, transactionStatus:'active', periodId: existing.periodId, studentCode: existing.studentCode, amount: money(existing.amount), expectedAmount:duplicateExpected, paidAmount:duplicatePaid, remainingAmount:duplicateRemaining, status:paymentStatus(duplicateExpected,duplicatePaid), lastPaymentDate:summary.lastPaymentDate || existing.paymentDate };
       return;
     }
-    const current = summarySnap.exists ? summarySnap.data() : {};
-    const periodExpected = resolveExpectedAmount(current, expectedAmount);
-    if (periodExpected <= 0) throw new HttpsError('failed-precondition', 'لا توجد قيمة موجبة مستحقة لهذا الكورس والشهر.');
+    const records=periodDocuments(periodSnap);
+    if(canonicalSnap.exists&&!records.some(row=>row.id===canonicalPeriodId))
+      throw new HttpsError('failed-precondition','هوية سجل الدفع غير واضحة. راجع السجل يدويًا.');
+    const settings = settingsSnap.data() || {};
+    const price = resolveCoursePrice(settings.coursePrices, settings.coursePriceModes, course, sameAcademicValue);
+    const resolved=resolvePaymentPeriod(records,course,sameAcademicValue,price);
+    if(resolved.state.status==='review'||canonicalSnap.exists&&resolved.record?.id!==canonicalPeriodId)throw new HttpsError('failed-precondition','سجل الدفع متعارض أو غير متوازن. راجعه يدويًا.');
+    const periodId=resolved.record?.id||canonicalPeriodId;
+    const summaryRef=db.collection('monthly_payments').doc(periodId);
+    const current=resolved.record||{};
+    const paymentState = resolved.state;
+    const periodExpected = paymentState.expectedAmount;
+    if (paymentState.status === 'paid' && periodExpected > 0 && paymentState.paidAmount >= periodExpected)
+      throw new HttpsError('failed-precondition', `المبلغ أكبر من المتبقي (${paymentState.remainingAmount}).`);
+    if (!canCollectPayment(paymentState)) throw new HttpsError('failed-precondition', 'لا توجد قيمة موجبة مستحقة لهذا الكورس والشهر.');
+    if (body.expectedAmount != null && money(body.expectedAmount) !== periodExpected)
+      throw new HttpsError('failed-precondition', 'اتغير السعر المستحق. حدّث كشف الدفع وراجع المبلغ قبل التسجيل.');
     const totals = paymentTotals(current, amount, periodExpected);
     if (totals.paidAmount > periodExpected) throw new HttpsError('failed-precondition', `المبلغ أكبر من المتبقي (${money(periodExpected - money(current.paidAmount))}).`);
     const transaction = {
@@ -685,7 +771,7 @@ exports.createPaymentTransaction = onCall(CALLABLE_OPTIONS, async request => {
       studentName: transaction.studentName,
       academicYear,
       month,
-      course,
+      course: current.course || course,
       expectedAmount: totals.expectedAmount,
       paidAmount: totals.paidAmount,
       remainingAmount: totals.remainingAmount,
@@ -707,6 +793,31 @@ exports.createPaymentTransaction = onCall(CALLABLE_OPTIONS, async request => {
   return result;
 });
 
+// An ordinary mutation must never repair or rewrite an ambiguous ledger.
+async function requireMutablePaymentPeriod(tx,original,summarySnap){
+  if(!summarySnap.exists||!original.studentCode||!original.academicYear||!original.month||!original.course||
+    typeof original.amount!=='number'||!Number.isFinite(original.amount)||original.amount<=0)
+    throw new HttpsError('failed-precondition','سجل الدفعة يحتاج مراجعة مالية يدوية.');
+  const current=summarySnap.data();
+  if(current.studentCode!==original.studentCode||current.academicYear!==original.academicYear||
+    current.month!==original.month||!sameAcademicValue(current.course,original.course))
+    throw new HttpsError('failed-precondition','هوية سجل الدفع غير متطابقة. راجعه يدويًا.');
+  const amounts=['expectedAmount','paidAmount','remainingAmount'];
+  const recordedStatus=String(current.status||'').trim().toLowerCase();
+  if(amounts.some(key=>current[key]===null||current[key]===undefined||current[key]===''||
+      typeof current[key]!=='number'||!Number.isFinite(current[key])||current[key]<0)||
+    (recordedStatus&&!['paid','partial','unpaid'].includes(recordedStatus))||
+    (recordedStatus&&recordedStatus!==paymentStatus(current.expectedAmount,current.paidAmount)))
+    throw new HttpsError('failed-precondition','سجل الدفعة يحتاج مراجعة مالية يدوية.');
+  const rows=periodDocuments(await tx.get(periodQuery(db,original.studentCode,original.academicYear,original.month)));
+  const resolved=resolvePaymentPeriod(rows,original.course,sameAcademicValue);
+  if(resolved.state.status==='review'||resolved.record?.id!==original.periodId||
+    ['exempt','free'].includes(resolved.state.status)||resolved.state.paidAmount<original.amount||
+    resolved.state.expectedAmount<=0)
+    throw new HttpsError('failed-precondition','سجل الدفع متعارض أو غير متوازن. راجعه يدويًا.');
+  return current;
+}
+
 exports.editPaymentTransaction = onCall(CALLABLE_OPTIONS, async request => {
   const staff = await requireStaff(request, ['admin']);
   const transactionId = cleanDocId(text(request.data?.transactionId, 100));
@@ -723,10 +834,11 @@ exports.editPaymentTransaction = onCall(CALLABLE_OPTIONS, async request => {
         (request.data?.academicYear && request.data.academicYear !== original.academicYear) ||
         (request.data?.course && !sameAcademicValue(request.data.course, original.course)))
       throw new HttpsError('invalid-argument', 'نقل الدفعة إلى شهر أو كورس آخر غير مدعوم في محرر العملية الحالي.');
+    if(typeof original.periodId!=='string'||!original.periodId||original.periodId.includes('/')||!cleanDocId(original.studentCode))throw new HttpsError('failed-precondition','سجل الدفعة يحتاج مراجعة مالية يدوية.');
     const summaryRef = db.collection('monthly_payments').doc(original.periodId);
     const [summarySnap, studentSnap] = await Promise.all([tx.get(summaryRef), tx.get(db.collection('students').doc(cleanDocId(original.studentCode)))]);
     if (!summarySnap.exists || !studentSnap.exists) throw new HttpsError('failed-precondition', 'ملخص الشهر أو الطالب غير موجود.');
-    const current = summarySnap.data();
+    const current = await requireMutablePaymentPeriod(tx,original,summarySnap);
     const totals = paymentTotals(current, newAmount - money(original.amount), current.expectedAmount);
     if (totals.paidAmount > totals.expectedAmount) throw new HttpsError('failed-precondition', 'القيمة الجديدة أكبر من إجمالي المطلوب لهذا الشهر.');
     const paidOn = validPaymentDate(request.data?.paymentDate || original.paymentDate);
@@ -768,17 +880,20 @@ exports.cancelPaymentTransaction = onCall(CALLABLE_OPTIONS, async request => {
     const transactionSnap = await tx.get(transactionRef);
     if (!transactionSnap.exists) throw new HttpsError('not-found', 'عملية الدفع غير موجودة.');
     const original = transactionSnap.data();
+    if(typeof original.periodId!=='string'||!original.periodId||original.periodId.includes('/')||!cleanDocId(original.studentCode))throw new HttpsError('failed-precondition','سجل الدفعة يحتاج مراجعة مالية يدوية.');
     if (original.status === 'cancelled') {
       const existingSummary=await tx.get(db.collection('monthly_payments').doc(original.periodId));
       const summary=existingSummary.exists?existingSummary.data():{};
-      const expectedAmount=money(summary.expectedAmount||original.expectedAmount),paidAmount=money(summary.paidAmount);
-      result={id:transactionId,cancelled:true,alreadyCancelled:true,expectedAmount,paidAmount,remainingAmount:money(Math.max(0,expectedAmount-paidAmount)),status:paymentStatus(expectedAmount,paidAmount),lastPaymentDate:summary.lastPaymentDate||''};
+      const state=existingSummary.exists?resolvePaymentState(summary,undefined):reviewPaymentState('missing-summary');
+      result={id:transactionId,cancelled:true,alreadyCancelled:true,...state,lastPaymentDate:summary.lastPaymentDate||''};
       return;
     }
+    if(typeof original.periodId!=='string'||!original.periodId||original.periodId.includes('/')||!cleanDocId(original.studentCode))throw new HttpsError('failed-precondition','سجل الدفعة يحتاج مراجعة مالية يدوية.');
     const summaryRef = db.collection('monthly_payments').doc(original.periodId);
     const [summarySnap, studentSnap] = await Promise.all([tx.get(summaryRef), tx.get(db.collection('students').doc(cleanDocId(original.studentCode)))]);
     if (!summarySnap.exists || !studentSnap.exists) throw new HttpsError('failed-precondition', 'ملخص الشهر أو الطالب غير موجود.');
-    const current = summarySnap.data();
+    if(original.status!=='active')throw new HttpsError('failed-precondition','لا يمكن إلغاء عملية غير نشطة.');
+    const current = await requireMutablePaymentPeriod(tx,original,summarySnap);
     const totals = paymentTotals(current, -money(original.amount), current.expectedAmount);
     let lastPaymentDate = totals.paidAmount > 0 ? current.lastPaymentDate || '' : '';
     if (lastPaymentDate && original.paymentDate === lastPaymentDate) {
@@ -1148,12 +1263,14 @@ function portalResponse(data, attempts, records = {}) {
   const overall = configurableOverallAverage(results, gradingWeights);
   const paymentPeriod = periodFromMonthKey(cairoDateKey().slice(0,7));
   // Derive the account alert from data already loaded by studentRecords.
-  const prices=records.platformSettings?.coursePrices||{},priceKey=Object.keys(prices).find(key=>sameAcademicValue(key,data.grade));
-  const periodRows=(records.monthlyPayments||[]).filter(row=>row.academicYear===paymentPeriod.academicYear&&row.month===paymentPeriod.monthName&&(!row.course||sameAcademicValue(row.course,data.grade)));
-  const summary=periodRows.length?{expectedAmount:periodRows.reduce((sum,row)=>sum+money(row.expectedAmount),0),paidAmount:periodRows.reduce((sum,row)=>sum+money(row.paidAmount),0),transactionCount:periodRows.reduce((sum,row)=>sum+Number(row.transactionCount||row.activeTransactionCount||0),0)}:null;
-  const expected=resolveExpectedAmount(summary,priceKey===undefined?undefined:prices[priceKey]),paid=money(summary?.paidAmount);
-  const exempt=periodRows.some(row=>['exempt','waived','free'].includes(row.status));
-  const paymentAccountState={monthKey:cairoDateKey().slice(0,7),expectedAmount:expected,paidAmount:paid,remainingAmount:Math.max(0,expected-paid),status:exempt?'exempt':expected===0?'free':paymentStatus(expected,paid)};
+  const prices=records.platformSettings?.coursePrices||{};
+  const price=resolveCoursePrice(prices,records.platformSettings?.coursePriceModes,data.grade,sameAcademicValue);
+  const ledger=Array.isArray(records.monthlyPayments)?records.monthlyPayments:(Array.isArray(data.monthlyPayments)?data.monthlyPayments:[]);
+  const periodRows=Array.isArray(records.currentPaymentPeriod)?records.currentPaymentPeriod:
+    ledger.filter(row=>row.__periodTruncated||row.academicYear===paymentPeriod.academicYear&&row.month===paymentPeriod.monthName&&(!row.course||sameAcademicValue(row.course,data.grade)));
+  const paymentAccountState={monthKey:cairoDateKey().slice(0,7),...resolvePaymentPeriod(periodRows,data.grade,sameAcademicValue,price).state};
+  if(paymentAccountState.expectedAmount===0&&paymentAccountState.status==='unpaid'&&price.state==='free'&&!periodRows.some(hasLockedPayment))paymentAccountState.status='free';
+  else if(paymentAccountState.expectedAmount===0&&paymentAccountState.status==='unpaid'&&!periodRows.some(hasLockedPayment))paymentAccountState.status='unconfigured';
 
   return {
     ...apiMetadata(),
@@ -1176,24 +1293,31 @@ function portalResponse(data, attempts, records = {}) {
     scheduleEndTime: text(data.scheduleEndTime, 20),
     attendanceCode: text(data.attendanceCode, 40),
     paymentAccountState,
-    paid: paymentPeriodStatus(records.monthlyPayments, paymentPeriod.academicYear, paymentPeriod.monthName) === 'paid',
+    paid: paymentAccountState.status === 'paid',
     paymentDate: text(data.paymentDate, 40),
     notes: text(data.parentNotes, 1500),
     attendance,
     grades,
     homeworks: rawHomeworks.map(row => publicHomeworkProjection(row)),
     recitations,
-    monthlyPayments: (Array.isArray(records.monthlyPayments) ? records.monthlyPayments : (Array.isArray(data.monthlyPayments) ? data.monthlyPayments : [])).slice(-120).map(row => ({
-      id: text(row.id || row.periodId, 100),
-      academicYear: text(row.academicYear, 30),
-      month: text(row.month, 40),
-      course: text(row.course, 100),
-      expectedAmount: money(row.expectedAmount),
-      paidAmount: money(row.paidAmount),
-      remainingAmount: money(row.remainingAmount),
-      status: paymentStatus(row.expectedAmount, row.paidAmount),
-      lastPaymentDate: text(row.lastPaymentDate, 40)
-    })),
+    monthlyPayments: (() => {
+      const groups=[];
+      for(const row of ledger.filter(r=>!r.__periodTruncated).slice(-120)){
+        let group=groups.find(g=>g.year===row.academicYear&&g.month===row.month&&sameAcademicValue(g.course,row.course||data.grade));
+        if(!group){group={year:row.academicYear,month:row.month,course:row.course||data.grade,rows:[]};groups.push(group);}
+        group.rows.push(row);
+      }
+      return groups.map(group=>{
+        // Include unknown-course records when checking the same month.
+        const period=Array.isArray(records.currentPaymentPeriod)&&group.year===paymentPeriod.academicYear&&group.month===paymentPeriod.monthName?
+          records.currentPaymentPeriod:ledger.filter(r=>r.__periodTruncated||r.academicYear===group.year&&r.month===group.month);
+        const current=group.year===paymentPeriod.academicYear&&group.month===paymentPeriod.monthName&&sameAcademicValue(group.course,data.grade);
+        const {state,record}=resolvePaymentPeriod(period,group.course,sameAcademicValue,current?price:undefined);
+        const row=record||group.rows[0];
+        return {id:text(row.id||row.periodId,100),academicYear:text(group.year,30),month:text(group.month,40),
+          course:text(group.course,100),...state,lastPaymentDate:text(row.lastPaymentDate,40)};
+      });
+    })(),
     assignments: assignments.map(row => ({
       ...publicAssignmentPayload(row, row.id),
       extraAttemptAvailable: openGrantByAssignment.has(String(row.id)),
@@ -1420,6 +1544,7 @@ function publicAssignmentPayload(data = {}, id = '') {
     lessonTitle: text(data.lessonTitle, 200),
     lessonNumber: text(data.lessonNumber, 30),
     type,
+    submissionMode: type === 'file' && data.submissionMode === 'file' ? 'file' : 'download',
     dueDate: text(data.dueDate, 40),
     publishAt: text(data.publishAt, 60),
     submissionClosed: data.submissionClosed === true,
@@ -1514,6 +1639,20 @@ async function studentRecords(studentCode, student = {}) {
   };
   const load = async collection => {
     const base = db.collection(collection).where('studentCode', '==', normalized);
+    // orderBy excludes legacy documents without updatedAt. Merge a bounded
+    // unordered read for payment records so historical locks cannot disappear.
+    if (collection === 'monthly_payments') {
+      const [ordered, legacy] = await Promise.all([
+        base.orderBy('updatedAt', 'desc').limit(160).get().catch(() => null),
+        base.limit(160).get()
+      ]);
+      const rows = new Map();
+      for (const snap of [legacy, ordered]) if (snap) for (const doc of snap.docs) rows.set(doc.id, { ...doc.data(), id: doc.id });
+      const result=[...rows.values()];
+      // A bounded history may omit a conflicting legacy record. Never treat it as complete.
+      if(legacy?.size>=160||ordered?.size>=160)result.push({__periodTruncated:true});
+      return result;
+    }
     const ordered = await base.orderBy(orderFields[collection] || 'updatedAt', 'desc').limit(160).get().catch(() => null);
     const snap = ordered || await base.limit(160).get().catch(() => null);
     return snap ? snap.docs.map(doc => ({ id: doc.id, ...doc.data() })) : [];
@@ -1532,10 +1671,16 @@ async function studentRecords(studentCode, student = {}) {
   const [attendance, grades, homeworks, recitations, monthlyPayments, assignments, materials, platformSettingsSnap, homeworkGrantsSnap, motivationSummariesSnap, motivationTransactionsSnap] = await Promise.all([
     loadAttendance(), load('grades'), load('homework_submissions'), load('recitations'), load('monthly_payments'), assignmentsForStudent(student), materialsForStudent(student), db.collection('settings').doc('platform').get().catch(() => null), db.collection('homework_attempt_grants').where('studentCode', '==', normalized).where('status', '==', 'open').limit(30).get().catch(() => null), db.collection('motivation_monthly').where('studentCode', '==', normalized).limit(36).get().catch(() => null), db.collection('motivation_transactions').where('studentCode', '==', normalized).limit(80).get().catch(() => null)
   ]);
+  // Only a truncated history needs an exact current-period lookup.
+  let currentPaymentPeriod=null;
+  if(monthlyPayments.some(row=>row.__periodTruncated)){
+    const period=periodFromMonthKey(cairoDateKey().slice(0,7));
+    currentPaymentPeriod=periodDocuments(await periodQuery(db,normalized,period.academicYear,period.monthName).get());
+  }
   const byDate = rows => rows.sort((a, b) => String(a.date || a.submittedAt || a.createdAt || '').localeCompare(String(b.date || b.submittedAt || b.createdAt || '')));
   const motivationSummaries = motivationSummariesSnap ? motivationSummariesSnap.docs.map(doc => ({ id: doc.id, ...doc.data() })).sort((a,b)=>firestoreMillis(b.updatedAt)-firestoreMillis(a.updatedAt)) : [];
   const motivationTransactions = motivationTransactionsSnap ? motivationTransactionsSnap.docs.map(doc => ({ id: doc.id, ...doc.data() })).sort((a,b)=>firestoreMillis(b.createdAt)-firestoreMillis(a.createdAt)) : [];
-  return { attendance: byDate(attendance), grades: byDate(grades), homeworks: byDate(homeworks), recitations: byDate(recitations), monthlyPayments: monthlyPayments.sort((a, b) => String(a.academicYear + a.month).localeCompare(String(b.academicYear + b.month))), assignments, materials, motivationSummaries, motivationTransactions, platformSettings: platformSettingsSnap?.exists ? platformSettingsSnap.data() : {}, homeworkGrants: homeworkGrantsSnap ? homeworkGrantsSnap.docs.map(doc => ({ id: doc.id, ...doc.data() })) : [] };
+  return { attendance: byDate(attendance), grades: byDate(grades), homeworks: byDate(homeworks), recitations: byDate(recitations), currentPaymentPeriod, monthlyPayments: monthlyPayments.sort((a, b) => String(a.academicYear + a.month).localeCompare(String(b.academicYear + b.month))), assignments, materials, motivationSummaries, motivationTransactions, platformSettings: platformSettingsSnap?.exists ? platformSettingsSnap.data() : {}, homeworkGrants: homeworkGrantsSnap ? homeworkGrantsSnap.docs.map(doc => ({ id: doc.id, ...doc.data() })) : [] };
 }
 
 function publicSchedule(schedule = {}) {
@@ -1915,6 +2060,12 @@ exports.upsertVersionedContent = onCall(CALLABLE_OPTIONS, async request => {
   }
   const id = cleanDocId(text(input.id, 120));
   if (!id) throw new HttpsError('invalid-argument', 'رقم المحتوى غير صالح.');
+  if (collection === 'assignments' && Object.hasOwn(input, 'submissionMode')) {
+    if (!['questions','download','file'].includes(input.submissionMode)
+      || (input.submissionMode === 'file' && (input.type !== 'file' || !Number.isFinite(input.totalScore) || input.totalScore < 0.25 || input.totalScore > 10000))) {
+      throw new HttpsError('invalid-argument', 'طريقة تسليم الواجب أو درجته غير صالحة.');
+    }
+  }
   if (jsonByteSize(input) > 900 * 1024) throw new HttpsError('invalid-argument', 'حجم بيانات المحتوى أكبر من الحد المسموح.');
   const ref = db.collection(collection).doc(id);
   // Explicit teacher recovery is exam/student/attempt scoped; no invented schedule history.
@@ -1947,6 +2098,11 @@ exports.upsertVersionedContent = onCall(CALLABLE_OPTIONS, async request => {
   // Recovery grants may only be written by the dedicated authorized branch above.
   input = { ...input };
   delete input.examRecoveryGrants;
+  // Image ownership and replacement are handled only by the transactional
+  // summary-image callable. A stale content editor must not restore an old path.
+  delete input.summaryImagePath;
+  delete input.summaryImageUpdatedAt;
+  delete input.summaryImageUpdatedBy;
   const activitySnap = collection === 'assignments'
     ? await db.collection('homework_submissions').where('assignmentId', '==', id).limit(1).get()
     : collection === 'exams' ? await db.collection('exam_attempts').where('examId', '==', id).limit(1).get() : null;
@@ -2132,19 +2288,81 @@ exports.getAdminCollectionPage = onCall(CALLABLE_OPTIONS, async request => {
   };
 });
 
+const {paymentRows:adminStudentPaymentRows}=require('./lib/admin-student-payment');
+exports.getStudentRosterRecordsAdmin = onCall(CALLABLE_OPTIONS,async request=>{
+  await requireStaff(request);
+  if(!Array.isArray(request.data?.codes)||request.data.codes.length>100)throw new HttpsError('invalid-argument','قائمة غير صالحة.');
+  const codes=[...new Set(request.data.codes.map(normalizeCode).filter(Boolean))];
+  if(!codes.length)return {rows:[],missing:[]};
+  const docs=await db.getAll(...codes.map(code=>db.collection('students').doc(cleanDocId(code))));
+  const rows=[],missing=[];
+  for(let i=0;i<codes.length;i++){
+    let doc=docs[i];
+    if(!doc.exists){const match=await db.collection('students').where('studentCode','==',codes[i]).limit(1).get();doc=match.docs[0];}
+    if(doc?.exists)rows.push({...doc.data(),id:doc.id});else missing.push(codes[i]);
+  }
+  return {rows,missing};
+});
+exports.getStudentPaymentStatusesAdmin = onCall(CALLABLE_OPTIONS,async request=>{
+  await requireStaff(request);
+  const {academicYear:year,month,students}=request.data||{};
+  if(!validPaymentAcademicYear(year)||!PAYMENT_MONTH_NAMES.includes(month)||!Array.isArray(students)||students.length>100)
+    throw new HttpsError('invalid-argument','فترة الدفع أو قائمة الطلاب غير صالحة.');
+  const ids=[...new Set(students.map(s=>normalizeCode(s.studentCode)).filter(Boolean))];
+  if(!ids.length)return {rows:[]};
+  const docs=await db.getAll(...ids.map(id=>db.collection('students').doc(cleanDocId(id))));
+  const records=[];
+  for(let i=0;i<docs.length;i++){
+    let doc=docs[i];
+    if(!doc.exists){const match=await db.collection('students').where('studentCode','==',ids[i]).limit(1).get();doc=match.docs[0];}
+    if(doc?.exists)records.push({...doc.data(),id:doc.id});
+  }
+  return {rows:await adminStudentPaymentRows({db,students:records,year,month,periodId:paymentPeriodId,canonical:canonicalAcademicLabel})};
+});
 exports.searchStudentsAdmin = onCall(CALLABLE_OPTIONS, async request => {
-  const staff = await requireStaff(request, ['admin']);
-  await rateLimit('admin-student-search', staff.uid, 180, 60 * 1000);
-  const raw = text(request.data?.query, 100).trim(), normalized = normalizeCode(raw), nameKey = studentNameKey(raw);
-  const grade = text(canonicalAcademicLabel(request.data?.grade), 80), scheduleId = text(request.data?.scheduleId, 100);
-  if (raw.length < 2) throw new HttpsError('invalid-argument', 'اكتب حرفين على الأقل للبحث.');
-  const queries = [];
-  if (validLegacyOrStrongCode(normalized)) queries.push(db.collection('students').where('studentCode','==',normalized).limit(10).get().catch(()=>null));
-  const phone = digits(raw); if (phone.length >= 7) queries.push(db.collection('students').where('parentPhone','==',phone).limit(20).get().catch(()=>null), db.collection('students').where('studentPhone','==',phone).limit(20).get().catch(()=>null));
-  if (nameKey) queries.push(db.collection('students').orderBy('nameKey').startAt(nameKey).endAt(`${nameKey}\uf8ff`).limit(50).get().catch(()=>null));
-  const snapshots = await Promise.all(queries.length ? queries : [Promise.resolve(null)]), rows = new Map();
-  snapshots.filter(Boolean).forEach(snap=>snap.docs.forEach(doc=>rows.set(doc.id,{id:doc.id,...doc.data()})));
-  return [...rows.values()].filter(row=>(!grade||sameAcademicValue(row.grade,grade))&&(!scheduleId||String(row.scheduleId||row.groupId||'')===scheduleId)).slice(0,50).map(row=>({ studentCode:text(row.studentCode||row.code||row.id,40), studentName:text(row.studentName||row.name,100), parentPhone:digits(row.parentPhone), studentPhone:digits(row.studentPhone), grade:text(canonicalAcademicLabel(row.grade),80), group:text(row.group,100), scheduleId:text(row.scheduleId||row.groupId,100), active:row.active!==false, academicYear:text(row.academicYear,30), term:text(row.term,40) }));
+  const staff=await requireStaff(request);
+  await rateLimit('admin-student-search',staff.uid,180,60000);
+  const body=request.data||{},raw=text(body.query,100).trim(),paged=body.paged===true;
+  const grade=text(canonicalAcademicLabel(body.grade),80),scheduleId=text(body.scheduleId,100);
+  const studentYear=text(body.studentYear,30),term=text(body.term,40);
+  const filter=['paid','unpaid','partial'].includes(body.paymentStatus)?body.paymentStatus:'all';
+  const year=text(body.academicYear,30),month=text(body.month,40),valid=validPaymentAcademicYear(year)&&PAYMENT_MONTH_NAMES.includes(month);
+  if((!paged&&raw.length<2)||(filter!=='all'&&!valid))throw new HttpsError('invalid-argument','اختر البحث وفترة الدفع الصحيحة.');
+  const nameKey=studentNameKey(raw),normalized=normalizeCode(raw),phone=digits(raw);
+  const scope=hash([raw,grade,scheduleId,filter,year,month,studentYear,term].join('|')).slice(0,24);
+  let cursor=null;
+  if(body.cursor){
+    try{cursor=JSON.parse(Buffer.from(text(body.cursor,1500),'base64url').toString());}catch(_){throw new HttpsError('invalid-argument','صفحة البحث غير صالحة.');}
+    if(cursor.scope!==scope||typeof cursor.id!=='string'||cursor.id.includes('/')||cursor.id.length>150)throw new HttpsError('invalid-argument','صفحة البحث غير صالحة.');
+  }
+  let query=db.collection('students');
+  if(raw.length>=2&&nameKey){
+    query=query.orderBy('nameKey').orderBy(FieldPath.documentId()).startAt(nameKey).endAt(nameKey+'\uf8ff');
+    if(cursor)query=query.startAfter(cursor.nameKey,cursor.id);
+  }else{
+    query=query.orderBy(FieldPath.documentId());if(cursor)query=query.startAfter(cursor.id);
+  }
+  const size=50,snap=await query.limit(size+1).get(),docs=snap.docs.slice(0,size),rows=new Map(docs.map(d=>[d.id,{id:d.id,...d.data()}]));
+  let incompleteExact=false;
+  if(!cursor&&raw.length>=2){
+    const exact=[];
+    if(validLegacyOrStrongCode(normalized))exact.push(db.collection('students').where('studentCode','==',normalized).limit(101).get());
+    if(phone.length>=7)for(const field of ['parentPhone','studentPhone'])exact.push(db.collection('students').where(field,'==',phone).limit(101).get());
+    for(const result of await Promise.all(exact)){if(result.size>100)incompleteExact=true;for(const d of result.docs.slice(0,100))rows.set(d.id,{id:d.id,...d.data()});}
+  }
+  const candidates=[...rows.values()].filter(row=>(!grade||sameAcademicValue(row.grade,grade))&&(!scheduleId||String(row.scheduleId||row.groupId||'')===scheduleId)&&
+    (!studentYear||studentYear==='all'||row.academicYear===studentYear)&&(!term||term==='all'||row.term===term));
+  const statuses=valid?await adminStudentPaymentRows({db,students:candidates,year,month,periodId:paymentPeriodId,canonical:canonicalAcademicLabel}):[];
+  const byCode=new Map(statuses.map(r=>[r.studentCode,r]));
+  const {matchesPaymentFilter}=require('./lib/student-search-payment');
+  const result=candidates.map(row=>{
+    const code=text(row.studentCode||row.code||row.id,40),status=byCode.get(code)?.status||null;
+    return {studentCode:code,studentName:text(row.studentName||row.name,100),parentPhone:digits(row.parentPhone),studentPhone:digits(row.studentPhone),
+      grade:text(canonicalAcademicLabel(row.grade),80),group:text(row.group,100),scheduleId:text(row.scheduleId||row.groupId,100),
+      active:row.active!==false,academicYear:text(row.academicYear,30),term:text(row.term,40),paymentStatus:status,_paymentPeriod:valid?year+'|'+month:''};
+  }).filter(row=>matchesPaymentFilter(row.paymentStatus,filter));
+  const last=docs.at(-1),nextCursor=snap.size>size&&last?Buffer.from(JSON.stringify({scope,id:last.id,nameKey:last.data().nameKey||''})).toString('base64url'):null;
+  return paged?{rows:result,nextCursor,incompleteExact}:result.slice(0,50);
 });
 
 exports.getStudentAdminProfile = onCall(CALLABLE_OPTIONS, async request => {
@@ -2170,6 +2388,9 @@ exports.getStudentAdminProfile = onCall(CALLABLE_OPTIONS, async request => {
     studentName:text(found.data.studentName||found.data.name,100),
     grade:text(canonicalAcademicLabel(found.data.grade),80),
     group:text(found.data.group,100),
+    scheduleId:text(found.data.scheduleId||found.data.groupId,120),
+    groupId:text(found.data.groupId||found.data.scheduleId,120),
+    active:found.data.active!==false,
     academicYear:text(found.data.academicYear,30),
     term:text(found.data.term,40),
     studentPhone:digits(found.data.studentPhone),
@@ -2296,7 +2517,8 @@ async function reportContentForAnyPeriodField(collection,dateFields=[],monthKeys
 
 async function reportAcademicRowsForPeriods(collection,studentCode,monthKeys=[]) {
   const periods=monthKeys.map(periodFromMonthKey);
-  const snapshots=await successfulReportSnapshots(periods.map(period=>db.collection(collection).where('studentCode','==',studentCode).where('academicYear','==',period.academicYear).where('month','==',period.monthName).get()));
+  const queries=periods.map(period=>db.collection(collection).where('studentCode','==',studentCode).where('academicYear','==',period.academicYear).where('month','==',period.monthName).get());
+  const snapshots=collection==='monthly_payments'?await Promise.all(queries):await successfulReportSnapshots(queries);
   const rows=new Map();snapshots.filter(Boolean).forEach(snap=>snap.docs.forEach(doc=>rows.set(doc.id,{id:doc.id,...doc.data()})));
   return [...rows.values()];
 }
@@ -2345,8 +2567,8 @@ async function loadStudentMonthlyReportSource(student,options={}) {
   const monthKeys=Array.isArray(options.monthKeys)?options.monthKeys:[];
   const transfers=await reportRowsByStudent('student_transfer_requests',studentCode);
   const historicalTarget=(row,allowOpenEnrollment=false)=>{let date=cairoDateKey(row.publishAt||row.openAt||row.createdAt);const joined=firestoreMillis(student.acceptedAt||student.activatedAt||student.enrolledAt||student.createdAt),closeAt=scheduledTimeMillis(row.closeAt);if(allowOpenEnrollment&&joined&&closeAt>joined&&date<cairoDateKey(new Date(joined)))date=cairoDateKey(new Date(joined));const membership=membershipAt(student,transfers,date);return membership&&learningTargetMatchesStudent(row,{...student,...membership,groupId:membership.scheduleId});};
-  const [attendance,grades,homeworks,recitations,payments,motivation,attempts,legacyAttempts,progressEvents,progressLectures,assignmentsResult,examsResult,materialsResult]=await Promise.all([
-    reportRowsForPeriod('attendance',studentCode,{studentFields:['studentCode','studentId','code'],dateField:'date',dateType:'string',monthKeys}),reportRowsForAnyPeriodField('grades',studentCode,{studentFields:['studentCode','studentId','code'],dateFields:['date','submittedAt','reviewedAt','updatedAt'],monthKeys}),reportRowsForAnyPeriodField('homework_submissions',studentCode,{studentFields:['studentCode','studentId','code'],dateFields:['submittedAt','reviewedAt','gradedAt','updatedAt'],monthKeys}),reportRowsForPeriod('recitations',studentCode,{dateField:'date',dateType:'string',monthKeys}),monthKeys.length?reportAcademicRowsForPeriods('monthly_payments',studentCode,monthKeys):reportRowsByStudent('monthly_payments',studentCode),monthKeys.length?reportAcademicRowsForPeriods('motivation_monthly',studentCode,monthKeys):reportRowsByStudent('motivation_monthly',studentCode),reportRowsForAnyPeriodField('exam_attempts',studentCode,{studentFields:['studentCode','studentId','code'],dateFields:['startedAt','submittedAt','reviewedAt','updatedAt'],monthKeys}),reportSubcollectionForAnyPeriodField(db.collection('student_attempts').doc(cleanDocId(studentCode)).collection('attempts'),['startedAt','submittedAt','reviewedAt'],monthKeys),reportSubcollectionForAnyPeriodField(progressRef.collection('monthly_events'),['lastOpenedAt','completedAt'],monthKeys),reportSubcollectionForAnyPeriodField(progressRef.collection('lectures'),['lastOpenedAt','completedAt'],monthKeys),options.sharedAssignments?Promise.resolve(options.sharedAssignments):reportContentForAnyPeriodField('assignments',['publishAt','dueDate','createdAt'],monthKeys),options.sharedExams?Promise.resolve(options.sharedExams):reportContentForAnyPeriodField('exams',['openAt','closeAt','createdAt'],monthKeys),reportContentForAnyPeriodField('materials',['createdAt','publishAt'],monthKeys)
+  const [attendance,grades,homeworks,recitations,payments,motivation,attempts,legacyAttempts,progressEvents,progressLectures,assignmentsResult,examsResult,materialsResult,pricingSettings]=await Promise.all([
+    reportRowsForPeriod('attendance',studentCode,{studentFields:['studentCode','studentId','code'],dateField:'date',dateType:'string',monthKeys}),reportRowsForAnyPeriodField('grades',studentCode,{studentFields:['studentCode','studentId','code'],dateFields:['date','submittedAt','reviewedAt','updatedAt'],monthKeys}),reportRowsForAnyPeriodField('homework_submissions',studentCode,{studentFields:['studentCode','studentId','code'],dateFields:['submittedAt','reviewedAt','gradedAt','updatedAt'],monthKeys}),reportRowsForPeriod('recitations',studentCode,{dateField:'date',dateType:'string',monthKeys}),monthKeys.length?reportAcademicRowsForPeriods('monthly_payments',studentCode,monthKeys):reportRowsByStudent('monthly_payments',studentCode),monthKeys.length?reportAcademicRowsForPeriods('motivation_monthly',studentCode,monthKeys):reportRowsByStudent('motivation_monthly',studentCode),reportRowsForAnyPeriodField('exam_attempts',studentCode,{studentFields:['studentCode','studentId','code'],dateFields:['startedAt','submittedAt','reviewedAt','updatedAt'],monthKeys}),reportSubcollectionForAnyPeriodField(db.collection('student_attempts').doc(cleanDocId(studentCode)).collection('attempts'),['startedAt','submittedAt','reviewedAt'],monthKeys),reportSubcollectionForAnyPeriodField(progressRef.collection('monthly_events'),['lastOpenedAt','completedAt'],monthKeys),reportSubcollectionForAnyPeriodField(progressRef.collection('lectures'),['lastOpenedAt','completedAt'],monthKeys),options.sharedAssignments?Promise.resolve(options.sharedAssignments):reportContentForAnyPeriodField('assignments',['publishAt','dueDate','createdAt'],monthKeys),options.sharedExams?Promise.resolve(options.sharedExams):reportContentForAnyPeriodField('exams',['openAt','closeAt','createdAt'],monthKeys),reportContentForAnyPeriodField('materials',['createdAt','publishAt'],monthKeys),db.collection('settings').doc('platform').get()
   ]);
   const scheduleId=String(student.scheduleId||student.groupId||''),historicalScheduleIds=[...new Set([scheduleId,...transfers.flatMap(t=>[t.currentScheduleId,t.targetScheduleId,t.previousScheduleId,t.oldScheduleId,t.newScheduleId]).map(String).filter(Boolean)])];
   const sessionGroups=await Promise.all(historicalScheduleIds.map(id=>reportRowsForPeriod('class_sessions',id,{studentFields:['scheduleId'],dateField:'date',dateType:'string',monthKeys})));
@@ -2374,7 +2596,7 @@ async function loadStudentMonthlyReportSource(student,options={}) {
   // Older records predate monthly events. They remain usable when their latest
   // activity belongs to the requested month, while all new activity is exact.
   progressLectures.forEach(row=>{if(!monthlyProgress.some(item=>String(item.lectureId)===row.id))monthlyProgress.push({lectureId:row.id,...row});});
-  return {sessions,sessionsComplete:true,groupsBySchedule,transfers,attendance,grades,homeworks,recitations,payments,motivation,examAttempts:[...new Map([...examRows.values(),...laterExamAttempts].map(row=>[String(row.id),row])).values()],progress:monthlyProgress,assignments,exams,materials};
+  return {pricingSettings:pricingSettings.data()||{},sessions,sessionsComplete:true,groupsBySchedule,transfers,attendance,grades,homeworks,recitations,payments,motivation,examAttempts:[...new Map([...examRows.values(),...laterExamAttempts].map(row=>[String(row.id),row])).values()],progress:monthlyProgress,assignments,exams,materials};
 }
 
 function monthlyReportInput(student,source,monthKey) {
@@ -2409,7 +2631,29 @@ function monthlyReportInput(student,source,monthKey) {
     exams:reportPublicRows(exams,'exam'),
     recitations:reportPublicRows(inMonth(source.recitations,['date']),'practical'),lectureMaterials:materials.map(row=>({id:text(row.id,120),title:text(row.title,200),createdAt:reportIso(row.createdAt||row.publishAt),available:row.active!==false})),
     lectureProgress:reportPublicRows(monthlyProgress,'progress'),
-    payment:payments.length?(()=>{const expectedAmount=payments.reduce((sum,row)=>sum+money(row.expectedAmount),0),paidAmount=payments.reduce((sum,row)=>sum+money(row.paidAmount),0);return {expectedAmount,paidAmount,remainingAmount:Math.max(0,expectedAmount-paidAmount),status:paymentStatus(expectedAmount,paidAmount)};})():null,
+    payment:(()=>{
+      const currentMonth=monthKey===cairoDateKey().slice(0,7);
+      if(!payments.length&&!currentMonth)return null;
+      const pricing=source.pricingSettings||{},price=resolveCoursePrice(pricing.coursePrices,pricing.coursePriceModes,student.grade,sameAcademicValue);
+      if(!payments.length){
+        if(price.amount===undefined)return null;
+        const state=resolvePaymentState(null,price.amount);
+        if(price.state==='free')state.status='free';
+        return state;
+      }
+      const groups=[];
+      for(const row of payments){
+        let group=groups.find(g=>sameAcademicValue(g.course,row.course||student.grade));
+        if(!group){group={course:row.course||student.grade,rows:[]};groups.push(group);}
+        group.rows.push(row);
+      }
+      return combinePaymentStates(groups.map(group=>{
+        const usePrice=currentMonth&&sameAcademicValue(group.course,student.grade);
+        const state=resolvePaymentPeriod(payments,group.course,sameAcademicValue,usePrice?price:undefined).state;
+        if(usePrice&&price.state==='free'&&!group.rows.some(hasLockedPayment))state.status='free';
+        return state;
+      }));
+    })(),
     motivationSummary:(source.motivation||[]).find(row=>String(row.academicYear||'')===period.academicYear&&String(row.month||'')===period.monthName)||null,
     teacherNotes:student.parentNotesByMonth?.[monthKey]||''
   };
@@ -2450,7 +2694,7 @@ async function buildStudentMonthlyReportOnce(student,monthKey,options={}) {
   const stateRef=db.collection('monthly_report_state').doc(studentCode),contentRef=db.doc('_system/report_content');
   const [existing,stateSnap,contentSnap]=await Promise.all([ref.get(),stateRef.get(),contentRef.get()]);
   const sourceRevision=Number(stateSnap.data()?.version||0),contentRevision=Number(contentSnap.data()?.version||0),cached=existing.data();
-  if(cached?.report?.schemaVersion===11&&cached.report.policyVersion==='monthly-v12-scheduled-session-attendance'&&!cached.invalidatedAt&&cached.sourceRevision===sourceRevision&&cached.contentRevision===contentRevision&&options.force!==true)return cached.report;
+  if(cached?.paymentContractVersion===2&&cached.paymentPricingMonth===cairoDateKey().slice(0,7)&&cached?.report?.schemaVersion===11&&cached.report.policyVersion==='monthly-v12-scheduled-session-attendance'&&!cached.invalidatedAt&&cached.sourceRevision===sourceRevision&&cached.contentRevision===contentRevision&&options.force!==true)return cached.report;
   const previousKey=reportPreviousMonthKey(monthKey),source=await loadStudentMonthlyReportSource(student,{...options,monthKeys:[previousKey,monthKey]});
   const current=calculateMonthlyReport(monthlyReportInput(student,source,monthKey)),previous=calculateMonthlyReport(monthlyReportInput(student,source,previousKey));
   const availableMonths=reportAvailableMonths(source,monthKey);
@@ -2462,7 +2706,7 @@ async function buildStudentMonthlyReportOnce(student,monthKey,options={}) {
   await db.runTransaction(async tx=>{
     const [currentState,currentContent]=await Promise.all([tx.get(stateRef),tx.get(contentRef)]);
     if(Number(currentState.data()?.version||0)!==sourceRevision||Number(currentContent.data()?.version||0)!==contentRevision)throw new HttpsError('aborted','تغيرت بيانات الطالب أثناء تجهيز التقرير؛ أعد المحاولة.');
-    tx.set(ref,{studentCode,monthKey,report,sourceRevision,contentRevision,status:'ready',generatedAt:FieldValue.serverTimestamp(),updatedAt:FieldValue.serverTimestamp(),invalidatedAt:FieldValue.delete(),invalidationReason:FieldValue.delete()},{merge:true});
+    tx.set(ref,{studentCode,monthKey,report,paymentContractVersion:2,paymentPricingMonth:cairoDateKey().slice(0,7),sourceRevision,contentRevision,status:'ready',generatedAt:FieldValue.serverTimestamp(),updatedAt:FieldValue.serverTimestamp(),invalidatedAt:FieldValue.delete(),invalidationReason:FieldValue.delete()},{merge:true});
   });
   return report;
 }
@@ -2595,7 +2839,7 @@ function studentResourcePayload(doc, kind, progress = {}) {
     title: text(data.title, 200),
     desc: text(data.desc || data.description, 1200),
     content: text(data.content, 50000),
-    answer: kind === 'question' ? text(data.answer, 4000) : '',
+    answer: kind === 'question' && !['question_banks','bank_questions'].includes(doc.ref?.parent?.id) ? text(data.answer, 4000) : '',
     grade: text(canonicalAcademicLabel(data.grade), 80),
     group: text(data.group, 100),
     scheduleId: text(data.scheduleId || data.groupId, 100),
@@ -2608,6 +2852,7 @@ function studentResourcePayload(doc, kind, progress = {}) {
     order: Math.max(0, Number(data.order || data.lectureNumber || 0)),
     lectureCategory: text(['theory', 'practical'].includes(rawLectureCategory) ? rawLectureCategory : 'general', 20),
     resourceType: text(data.resourceType || data.materialType, 40),
+    hasSummaryImage: lessonSummary.isSummaryTarget(text(doc.ref?.parent?.id,40),data) && lessonSummary.ownPath(data.summaryImagePath,text(doc.ref?.parent?.id,40),text(doc.id,120)),
     sourceCollection: text(data.sourceCollection || doc.ref?.parent?.id, 40),
     questionBank: data.questionBank === true || doc.ref?.parent?.id === 'question_banks',
     linkedAssignmentId: text(data.linkedAssignmentId || data.assignmentId, 120),
@@ -2661,7 +2906,9 @@ exports.getStudentResources = onCall(CALLABLE_OPTIONS, async request => {
       ...questionDocs.filter(doc => visible(doc, 'questions')).filter(doc => learningTargetMatchesStudent(doc.data() || {}, found.data)).map(doc => studentResourcePayload(doc, 'question'))
     ],
     assignments: assignments.map(row => publicAssignmentPayload(row, row.id)),
-    exams: examDocs.map(doc => ({ id:doc.id,...doc.data() })).filter(exam => examIsPublished(exam) && learningTargetMatchesStudent(exam, found.data) && contentAvailableAfterStudentJoined(exam, found.data, scheduledTimeMillis(exam.closeAt)?scheduledTimeMillis(exam.closeAt)-1:Date.now())).map(exam => ({ id:text(exam.id,120),title:text(exam.title,200),scheduleState:examScheduleState(exam),openAt:text(exam.openAt,60),closeAt:text(exam.closeAt,60) }))
+    exams: examDocs.map(doc=>({id:doc.id,...doc.data()}))
+      .filter(exam=>examIsPublished(exam)&&learningTargetMatchesStudent(exam,found.data)&&contentAvailableAfterStudentJoined(exam,found.data,scheduledTimeMillis(exam.closeAt)?scheduledTimeMillis(exam.closeAt)-1:Date.now()))
+      .map(exam=>({id:text(exam.id,120),title:text(exam.title,200),scheduleState:examScheduleState(exam),openAt:text(exam.openAt,60),closeAt:text(exam.closeAt,60),}))
   };
 });
 
@@ -2679,6 +2926,7 @@ exports.submitAssignmentAnswer = onCall(CALLABLE_OPTIONS, async request => {
   requireApprovedStudent(found.data);
   if (!assignmentSnap.exists) throw new HttpsError('not-found', 'الواجب غير موجود.');
   const assignment = assignmentSnap.data() || {};
+  if (assignment.type === 'file') throw new HttpsError('failed-precondition', 'هذا الواجب لا يقبل إجابة نصية.');
   const grade = text(found.data.grade, 80);
   if (!assignmentIsReleased(assignment) || !learningTargetMatchesStudent(assignment, found.data) || !contentAvailableAfterStudentJoined(assignment, found.data)) {
     throw new HttpsError('permission-denied', 'هذا الواجب غير متاح لمسار الطالب.');
@@ -2703,15 +2951,17 @@ exports.submitAssignmentAnswer = onCall(CALLABLE_OPTIONS, async request => {
       const mark = Math.max(0.25, Math.min(100, Number(question.mark || 1)));
       const raw = rawAnswers[String(index)] ?? rawAnswers[index] ?? '';
       if (qType === 'mcq' || qType === 'truefalse') {
-        const selectedOption = Number(raw);
         const choices = Array.isArray(question.choices) ? question.choices.slice(0, 8) : [];
+        const selectedOption = objectiveIndex(raw, choices);
+        const correctIndex = objectiveIndex(question.correctIndex, choices);
+        if (correctIndex === null) throw new HttpsError('failed-precondition', 'إجابة السؤال الصحيحة غير محددة. راجع المدرس.');
         if (!Number.isInteger(selectedOption) || selectedOption < 0 || selectedOption >= choices.length) throw new HttpsError('invalid-argument', `أجب عن السؤال ${index + 1}.`);
-        const correct = selectedOption === Number(question.correctIndex);
+        const correct = selectedOption === correctIndex;
         if (correct) autoScore += mark;
-        return { question: text(question.question,1500), type:qType, answer:text(choices[selectedOption],700), correct, correctAnswer:text(choices[Number(question.correctIndex)]||'',700), mark, awardedMark:correct?mark:0 };
+        return { question: text(question.question,1500), type:qType, answer:text(choices[selectedOption],700), correct, correctAnswer:text(choices[correctIndex]||'',700), mark, awardedMark:correct?mark:0 };
       }
-      const answer = text(raw, qType === 'code' ? 20000 : 5000);
-      if (!answer) throw new HttpsError('invalid-argument', `أجب عن السؤال ${index + 1}.`);
+      const answer = qType === 'code' ? readExamAnswer(question,raw,index) : text(raw,5000);
+      if (!answer.trim()) throw new HttpsError('invalid-argument', `أجب عن السؤال ${index + 1}.`);
       if(qType==='fill'){const correct=gradeFillAnswer(answer,question.modelAnswer);if(correct===true)autoScore+=mark;if(correct===null)needsManualReview=true;return {question:text(question.question,1500),type:qType,answer,correct,correctAnswer:text(question.modelAnswer,2000)||'يصححها المدرس',mark,awardedMark:correct===null?null:correct?mark:0};}
       needsManualReview = true;
       return { question:text(question.question,1500), type:qType, answer, correct:null, correctAnswer:text(question.modelAnswer,2000)||'يصححها المدرس', mark, awardedMark:null };
@@ -2721,10 +2971,11 @@ exports.submitAssignmentAnswer = onCall(CALLABLE_OPTIONS, async request => {
   } else {
     const type = ['mcq', 'truefalse', 'code', 'text'].includes(assignment.type) ? assignment.type : 'text';
     answerType = type;
-    answer = text(body.answer, type === 'code' ? 20000 : 5000);
+    answer = type === 'code' ? readExamAnswer({type:'code'},body.answer,0) : text(body.answer,5000);
     if (type === 'mcq' || type === 'truefalse') {
-      selectedOption = Number(body.selectedOption);
       const choices = Array.isArray(assignment.choices) ? assignment.choices.slice(0, 8) : [];
+      selectedOption = objectiveIndex(body.selectedOption, choices);
+      if (objectiveIndex(assignment.correctIndex, choices) === null) throw new HttpsError('failed-precondition', 'إجابة السؤال الصحيحة غير محددة. راجع المدرس.');
       if (!Number.isInteger(selectedOption) || selectedOption < 0 || selectedOption >= choices.length) throw new HttpsError('invalid-argument', 'اختار إجابة من الاختيارات.');
       answer = text(choices[selectedOption], 700);
       const correct = selectedOption === Number(assignment.correctIndex);
@@ -2732,7 +2983,7 @@ exports.submitAssignmentAnswer = onCall(CALLABLE_OPTIONS, async request => {
       score = autoScore;
       review = [{ question: text(assignment.question || assignment.title, 1500), type, answer, correct, correctAnswer: text(choices[Number(assignment.correctIndex)] || '', 700), mark: maxScore, awardedMark: autoScore }];
     } else {
-      if (!answer) throw new HttpsError('invalid-argument', type === 'code' ? 'اكتب الكود قبل التسليم.' : 'اكتب إجابة الواجب.');
+      if (!answer.trim()) throw new HttpsError('invalid-argument', type === 'code' ? 'اكتب الكود قبل التسليم.' : 'اكتب إجابة الواجب.');
       needsManualReview = true;
       review = [{ question: text(assignment.question || assignment.title, 1500), type, answer, correct: null, correctAnswer: text(assignment.modelAnswer, 2000) || 'يصححها المدرس', mark: maxScore, awardedMark: null }];
     }
@@ -2750,7 +3001,7 @@ exports.submitAssignmentAnswer = onCall(CALLABLE_OPTIONS, async request => {
     dueDate: text(assignment.dueDate, 60),
     closeAt: text(assignment.closeAt, 60),
     totalScore: maxScore,
-    questions: multiQuestions.length ? multiQuestions : [{ type: answerType, question: assignment.question || assignment.title, choices: assignment.choices || [], correctIndex: assignment.correctIndex, modelAnswer: assignment.modelAnswer || '', mark: maxScore }]
+    questions: multiQuestions.length ? multiQuestions : [{ type: answerType, question: text(assignment.question || assignment.title, 1500), choices: Array.isArray(assignment.choices) ? assignment.choices : [], correctIndex: ['mcq','truefalse'].includes(answerType) ? objectiveIndex(assignment.correctIndex, assignment.choices) : null, modelAnswer: assignment.modelAnswer || '', mark: maxScore }]
   };
 
   const committed = await db.runTransaction(async tx => {
@@ -4666,6 +4917,175 @@ exports.submitExam = onCall(EXAM_ENTRY_OPTIONS, async request => {
   }
 });
 
+function requireFileAssignment(assignment, student) {
+  if (!assignment || assignment.type !== 'file' || assignment.submissionMode !== 'file'
+    || !assignmentIsReleased(assignment) || !learningTargetMatchesStudent(assignment, student)
+    || !contentAvailableAfterStudentJoined(assignment, student)) {
+    throw new HttpsError('permission-denied', 'هذا الواجب غير متاح لرفع إجابة.');
+  }
+  const score = Number(assignment.totalScore);
+  if (!Number.isFinite(score) || score < 0.25 || score > 10000) throw new HttpsError('failed-precondition', 'درجة الواجب غير صالحة.');
+}
+
+async function readFileAssignmentAttempt(tx, assignmentId, studentCode, student) {
+  const lockId = homeworkLockId(assignmentId, studentCode);
+  const lockRef = db.collection('homework_submission_locks').doc(lockId);
+  const firstRef = db.collection('homework_submissions').doc(lockId);
+  const [assignmentSnap, lockSnap, firstSnap] = await Promise.all([
+    tx.get(db.collection('assignments').doc(assignmentId)), tx.get(lockRef), tx.get(firstRef)
+  ]);
+  const assignment = assignmentSnap.exists ? assignmentSnap.data() : null;
+  requireFileAssignment(assignment, student);
+  const lock = lockSnap.exists ? lockSnap.data() : null;
+  const next = Math.max(firstSnap.exists ? 1 : 0, Number(lock?.submittedAttempts || 0)) + 1;
+  const grantRef = next > 1 ? db.collection('homework_attempt_grants').doc(`${lockId}_${next}`) : null;
+  const grantSnap = grantRef ? await tx.get(grantRef) : null;
+  const decision = decideHomeworkAttempt({ lock, legacySubmissionExists: firstSnap.exists, grant: grantSnap?.exists ? grantSnap.data() : null });
+  if (!decision.allowed) throw new HttpsError('already-exists', 'تم تسليم الواجب بالفعل.');
+  if (assignmentDueDatePassed(assignment, cairoDateKey(new Date())) && decision.attemptNumber === 1) throw new HttpsError('deadline-exceeded', 'انتهى موعد تسليم الواجب.');
+  return { assignment, lockId, lockRef, lock, grantRef, attemptNumber: decision.attemptNumber };
+}
+
+async function finalizeAssignmentFile({body, studentCode, student, uploadId}) {
+  const assignmentId = cleanDocId(text(body.assignmentId, 120));
+  const attemptNumber = Number(body.attemptNumber);
+  if (!assignmentId || !Number.isSafeInteger(attemptNumber) || attemptNumber < 1) throw new HttpsError('invalid-argument', 'بيانات المحاولة غير صالحة.');
+  const lockId = homeworkLockId(assignmentId, studentCode);
+  const submissionRef = db.collection('homework_submissions').doc(submissionIdForAttempt(lockId, attemptNumber));
+  const tokenRef = db.collection('_homework_upload_tokens').doc(uploadId);
+  const stagingPath = text(body.path || body.filePath, 500);
+  const duplicate = row => {
+    if (row.studentCode !== studentCode || row.assignmentId !== assignmentId || row.uploadId !== uploadId || row.stagingPath !== stagingPath) {
+      throw new HttpsError('already-exists', 'تم تسليم هذه المحاولة بالفعل.');
+    }
+    return {id: submissionRef.id, submissionId: submissionRef.id, ok: true, duplicate: true, maxScore:row.maxScore, attemptNumber:row.attemptNumber, needsManualReview:row.needsManualReview, submission:publicHomeworkProjection(row)};
+  };
+  const [existing, tokenSnap] = await Promise.all([submissionRef.get(), tokenRef.get()]);
+  if (existing.exists) return duplicate(existing.data());
+  const token = tokenSnap.exists ? tokenSnap.data() : null;
+  const validate = current => {
+    if (!current || current.studentCode !== studentCode || current.assignmentId !== assignmentId || current.attemptNumber !== attemptNumber
+      || (current.expiresAt?.toMillis?.() || 0) <= Date.now()
+      || stagingPath !== `homework/${cleanDocId(studentCode)}/${uploadId}/${current.safeName}`
+      || !['image/jpeg','image/png','image/webp','application/pdf'].includes(current.contentType)
+      || !(Number(current.size) > 0 && Number(current.size) <= 10 * 1024 * 1024)) {
+      throw new HttpsError('permission-denied', 'تصريح رفع الملف غير صالح أو انتهت صلاحيته.');
+    }
+  };
+  validate(token);
+  const bucket = admin.storage().bucket();
+  let metadata;
+  try { [metadata] = await bucket.file(stagingPath).getMetadata(); }
+  catch (_) { throw new HttpsError('not-found', 'لم يكتمل رفع الملف. أعد المحاولة.'); }
+  if (Number(metadata.size) !== Number(token.size) || metadata.contentType !== token.contentType || !metadata.generation || !metadata.md5Hash) {
+    throw new HttpsError('permission-denied', 'بيانات الملف لا تطابق تصريح الرفع.');
+  }
+  const [bytes] = await bucket.file(stagingPath,{generation:String(metadata.generation)}).download();
+  const signatures = {
+    'application/pdf':bytes.subarray(0,5).toString() === '%PDF-' && bytes.subarray(-1024).includes(Buffer.from('%%EOF')),
+    'image/png':bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])),
+    'image/jpeg':bytes[0]===255 && bytes[1]===216 && bytes[2]===255,
+    'image/webp':bytes.subarray(0,4).toString()==='RIFF' && bytes.subarray(8,12).toString()==='WEBP'
+  };
+  if (!signatures[token.contentType]) throw new HttpsError('invalid-argument','محتوى الملف لا يطابق نوعه.');
+  if (token.contentType.startsWith('image/')) {
+    try { await require('sharp')(bytes,{limitInputPixels:40000000}).resize(1,1).toBuffer(); }
+    catch (_) { throw new HttpsError('invalid-argument','الصورة غير صالحة أو أبعادها كبيرة جدًا.'); }
+  }
+  const reservation = crypto.randomUUID();
+  const claim = await db.runTransaction(async tx => {
+    const [fresh, registered] = await Promise.all([tx.get(tokenRef), tx.get(submissionRef)]);
+    if (registered.exists) return { duplicate: duplicate(registered.data()) };
+    const current = fresh.exists ? fresh.data() : null;
+    validate(current);
+    if (current.status !== 'prepared') throw new HttpsError('aborted', 'الملف قيد التسجيل. أعد المحاولة.');
+    const attempt = await readFileAssignmentAttempt(tx, assignmentId, studentCode, student);
+    if (attempt.attemptNumber !== attemptNumber) throw new HttpsError('already-exists', 'تغيرت المحاولة المتاحة.');
+    tx.update(tokenRef, {status:'finalizing', reservation});
+    return {};
+  });
+  if (claim.duplicate) return claim.duplicate;
+  const finalPath = `homework-submitted/${cleanDocId(studentCode)}/${uploadId}/${token.safeName}`;
+  const finalFile = bucket.file(finalPath);
+  try {
+    let sealed;
+    try { [sealed] = await finalFile.getMetadata(); } catch (error) { if (error.code !== 404) throw error; }
+    if (!sealed) {
+      await bucket.file(stagingPath, {generation:String(metadata.generation)}).copy(finalFile, {
+        preconditionOpts:{ifGenerationMatch:0}, contentType:token.contentType,
+        metadata:{studentCode, uploadId, sourceGeneration:String(metadata.generation), sourceMd5:metadata.md5Hash}
+      });
+      [sealed] = await finalFile.getMetadata();
+    }
+    if (sealed.metadata?.studentCode !== studentCode || sealed.metadata?.uploadId !== uploadId
+      || sealed.metadata?.firebaseStorageDownloadTokens || sealed.md5Hash !== metadata.md5Hash
+      || Number(sealed.size) !== Number(token.size) || sealed.contentType !== token.contentType) {
+      throw new HttpsError('permission-denied', 'تعذر التحقق من الملف المحفوظ.');
+    }
+    const result = await db.runTransaction(async tx => {
+      const [fresh, registered] = await Promise.all([tx.get(tokenRef), tx.get(submissionRef)]);
+      if (registered.exists) return duplicate(registered.data());
+      const current = fresh.exists ? fresh.data() : null;
+      validate(current);
+      if (current.status !== 'finalizing' || current.reservation !== reservation) throw new HttpsError('aborted', 'تغير تصريح الرفع.');
+      const attempt = await readFileAssignmentAttempt(tx, assignmentId, studentCode, student);
+      if (attempt.attemptNumber !== attemptNumber) throw new HttpsError('already-exists', 'تغيرت المحاولة المتاحة.');
+      const assignment = attempt.assignment, maxScore = Number(assignment.totalScore);
+      const submittedAt = new Date().toISOString();
+      const title = text(assignment.title, 200);
+      const snapshot = {assignmentId, title, version:Math.max(1, Number(assignment.version || 1)),
+        publishAt:text(assignment.publishAt,60), dueDate:text(assignment.dueDate,60), closeAt:text(assignment.closeAt,60),
+        totalScore:maxScore, questions:[{type:'file',question:title,mark:maxScore}]};
+      const submission = {id:submissionRef.id, lockId, uploadId, assignmentId, assignmentVersion:snapshot.version,
+        assignmentSnapshot:snapshot, homeworkTitle:title, title, type:'homework', answerType:'file', answer:'',
+        answers:[{type:'file',question:title,answer:'',correct:null,correctAnswer:'',mark:maxScore,awardedMark:null}],
+        score:null, autoScore:0, maxScore, needsManualReview:true, completed:true, approved:false,
+        status:'قيد التصحيح', attemptNumber, studentCode, studentName:text(student.studentName||student.name,100),
+        grade:text(student.grade,80), group:text(student.group,100), method:'student_assignment_file',
+        fileName:text(token.originalFileName||token.safeName.replace(/^\d+-/,''),180), filePath:finalPath, stagingPath, contentType:token.contentType,
+        size:Number(token.size), storageGeneration:String(sealed.generation), storageMd5:sealed.md5Hash,
+        submittedAt, createdAt:FieldValue.serverTimestamp(), updatedAt:FieldValue.serverTimestamp()};
+      tx.create(submissionRef, submission);
+      tx.set(attempt.lockRef, {lockId, assignmentId, studentCode, submittedAttempts:attemptNumber,
+        latestSubmissionId:submissionRef.id, latestAttemptNumber:attemptNumber,
+        latestSubmittedAt:FieldValue.serverTimestamp(), updatedAt:FieldValue.serverTimestamp(),
+        createdAt:attempt.lock?.createdAt || FieldValue.serverTimestamp()}, {merge:true});
+      if (attempt.grantRef) tx.update(attempt.grantRef, {status:'used',usedAt:FieldValue.serverTimestamp(),submissionId:submissionRef.id,updatedAt:FieldValue.serverTimestamp()});
+      tx.delete(tokenRef);
+      return {id:submissionRef.id, submissionId:submissionRef.id, ok:true, duplicate:false, submittedAt, maxScore, attemptNumber, needsManualReview:true, submission:publicHomeworkProjection(submission)};
+    });
+    await bucket.file(stagingPath).delete({ifGenerationMatch:String(metadata.generation)}).catch(()=>{});
+    if (!result.duplicate) await Promise.allSettled([markLeaderboardDirty('homework-submitted'), markStudentMonthlyReportDirty(studentCode,result.submittedAt,'homework-submitted')]);
+    return result;
+  } catch (error) {
+    // Only reset our reservation. A retry can reuse the sealed generation.
+    await db.runTransaction(async tx => {
+      const current = await tx.get(tokenRef);
+      if (current.exists && current.data().reservation === reservation) tx.update(tokenRef,{status:'prepared',reservation:FieldValue.delete()});
+    }).catch(()=>{});
+    throw error;
+  }
+}
+
+exports.getAssignmentHomeworkFile = onCall(CALLABLE_OPTIONS, async request => {
+  const body = request.data || {}, id = cleanDocId(text(body.submissionId,120));
+  if (!body.studentCode) await requireStaff(request);
+  else {
+    const code = normalizeCode(body.studentCode);
+    await requirePortalSession(request,code,['student']);
+    const found = await getStudentPortalByCode(code);
+    requireApprovedStudent(found.data);
+  }
+  if (!id) throw new HttpsError('invalid-argument','رقم التسليم غير صالح.');
+  const snap = await db.collection('homework_submissions').doc(id).get(), row = snap.exists ? snap.data() : null;
+  if (!row || row.method !== 'student_assignment_file' || (body.studentCode && row.studentCode !== normalizeCode(body.studentCode))
+    || row.filePath !== `homework-submitted/${cleanDocId(row.studentCode)}/${row.uploadId}/${text(row.filePath?.split('/').pop(),220)}`) {
+    throw new HttpsError('permission-denied','لا يمكن فتح ملف هذا التسليم.');
+  }
+  const [url] = await admin.storage().bucket().file(row.filePath).getSignedUrl({action:'read',expires:Date.now()+5*60*1000});
+  return {url};
+});
+
 exports.prepareHomeworkUpload = onCall(CALLABLE_OPTIONS, async request => {
   const body = request.data || {};
   const studentCode = normalizeCode(body.studentCode);
@@ -4680,16 +5100,56 @@ exports.prepareHomeworkUpload = onCall(CALLABLE_OPTIONS, async request => {
   if (!(['image/jpeg','image/png','image/webp','application/pdf'].includes(contentType))) throw new HttpsError('invalid-argument', 'مسموح بالصور وملفات PDF فقط.');
   const uploadId = crypto.randomBytes(18).toString('hex');
   const safeName = `${Date.now()}-${fileName}`.slice(0, 220);
+  const assignmentId = cleanDocId(text(body.assignmentId, 120));
+  if (body.assignmentId && !assignmentId) throw new HttpsError('invalid-argument', 'رقم الواجب غير صالح.');
+  const attempt = assignmentId ? await db.runTransaction(tx => readFileAssignmentAttempt(tx, assignmentId, studentCode, found.data)) : null;
   await db.collection('_homework_upload_tokens').doc(uploadId).set({
     studentCode,
+    ...(attempt ? { assignmentId, attemptNumber: attempt.attemptNumber } : {}),
+    ...(attempt ? { cleanupAt:Timestamp.fromMillis(Date.now()+70*60*1000) } : {}),
     safeName,
+    originalFileName: fileName,
     contentType,
     size,
     status: 'prepared',
     expiresAt: Timestamp.fromMillis(Date.now() + 10 * 60 * 1000),
     createdAt: FieldValue.serverTimestamp()
   });
-  return { uploadId, safeName, path: `homework/${cleanDocId(studentCode)}/${uploadId}/${safeName}` };
+  return { uploadId, safeName, path: `homework/${cleanDocId(studentCode)}/${uploadId}/${safeName}`, ...(attempt ? { attemptNumber: attempt.attemptNumber } : {}) };
+});
+
+// Serialize replacement against finalization. A live reservation must settle
+// before a different file can receive a grant for this attempt.
+exports.abandonAssignmentHomeworkUpload = onCall(CALLABLE_OPTIONS, async request => {
+  const body=request.data||{},studentCode=normalizeCode(body.studentCode);
+  await requirePortalSession(request,studentCode,['student']);
+  await rateLimitStudentAction('homework-replace',studentCode,request,20,5000,60*60*1000);
+  const found=await getStudentPortalByCode(studentCode);requireApprovedStudent(found.data);
+  const assignmentId=cleanDocId(text(body.assignmentId,120)),uploadId=text(body.uploadId,80),attemptNumber=Number(body.attemptNumber);
+  const stagingPath=text(body.path,500);
+  if(!assignmentId||!/^[a-f0-9-]{36}$/i.test(uploadId)||!Number.isSafeInteger(attemptNumber)||attemptNumber<1)
+    throw new HttpsError('invalid-argument','Invalid upload identity.');
+  const tokenRef=db.collection('_homework_upload_tokens').doc(uploadId);
+  const receiptRef=db.collection('homework_submissions').doc(submissionIdForAttempt(homeworkLockId(assignmentId,studentCode),attemptNumber));
+  return db.runTransaction(async tx=>{
+    const [receipt,grant]=await Promise.all([tx.get(receiptRef),tx.get(tokenRef)]);
+    if(receipt.exists){
+      const row=receipt.data();
+      if(row.studentCode!==studentCode||row.assignmentId!==assignmentId||row.uploadId!==uploadId||row.stagingPath!==stagingPath)
+        throw new HttpsError('already-exists','An accepted submission already exists.');
+      return {abandoned:false,fileName:text(row.fileName,180),result:{id:receiptRef.id,submissionId:receiptRef.id,ok:true,duplicate:true,maxScore:row.maxScore,
+        attemptNumber:row.attemptNumber,needsManualReview:row.needsManualReview,submission:publicHomeworkProjection(row)}};
+    }
+    if(!grant.exists)return {abandoned:true};
+    const token=grant.data();
+    if(token.studentCode!==studentCode||token.assignmentId!==assignmentId||token.attemptNumber!==attemptNumber||
+      stagingPath!==`homework/${cleanDocId(studentCode)}/${uploadId}/${token.safeName}`)
+      throw new HttpsError('permission-denied','Upload ownership mismatch.');
+    if(token.status==='finalizing')throw new HttpsError('aborted','Submission is still being finalized.');
+    if(!['prepared','cancelled'].includes(token.status))throw new HttpsError('aborted','Upload cannot be replaced yet.');
+    if(token.status==='prepared')tx.update(tokenRef,{status:'cancelled'});
+    return {abandoned:true};
+  });
 });
 
 exports.registerHomeworkSubmission = onCall(CALLABLE_OPTIONS, async request => {
@@ -4699,6 +5159,7 @@ exports.registerHomeworkSubmission = onCall(CALLABLE_OPTIONS, async request => {
   const found=await getStudentPortalByCode(studentCode);requireApprovedStudent(found.data);
   const uploadId=text(body.uploadId,80);
   if(!/^[a-f0-9-]{36}$/i.test(uploadId))throw new HttpsError('permission-denied','معرّف الرفع غير صالح.');
+  if(body.assignmentId) return finalizeAssignmentFile({body,studentCode,student:found.data,uploadId});
   const tokenRef=db.collection('_homework_upload_tokens').doc(uploadId),ref=db.collection('homework_submissions').doc(uploadId);
   const filePath=text(body.path||body.filePath,500);
   const duplicate=row=>{if(row.studentCode!==studentCode||row.stagingPath!==filePath||String(row.assignmentId||'')!==String(body.assignmentId||'')||Number(row.attemptNumber||0)!==Number(body.attemptNumber||0))throw new HttpsError('permission-denied','الرفع لا يخص هذا الحساب.');return {id:ref.id,ok:true,duplicate:true,fileUrl:row.fileUrl,path:row.filePath};};
@@ -4789,6 +5250,36 @@ exports.scheduledPlatformBackup = onSchedule({ schedule: '30 2 * * 0', timeZone:
 
 exports.cleanupArchivedStorage = onSchedule({ schedule: '20 3 * * 0', timeZone: 'Africa/Cairo', region: 'europe-west1', timeoutSeconds: 300, memory: '512MiB' }, async () => {
   const now = Timestamp.now();
+  // Expired assignment uploads have a one-hour grace period beyond the grant
+  // and the callable timeout. Keep any object already referenced by a receipt.
+  const expiredUploads=await db.collection('_homework_upload_tokens').where('cleanupAt','<=',now).limit(50).get();
+  for(const doc of expiredUploads.docs){
+    try{
+      const token=await db.runTransaction(async tx=>{
+        const fresh=await tx.get(doc.ref);if(!fresh.exists)return null;
+        const value=fresh.data();
+        if(!value.assignmentId||!value.studentCode||!value.safeName||(value.cleanupAt?.toMillis?.()||Infinity)>Date.now())return null;
+        const receiptRef=db.collection('homework_submissions').doc(submissionIdForAttempt(homeworkLockId(value.assignmentId,value.studentCode),value.attemptNumber));
+        const receipt=await tx.get(receiptRef);
+        tx.update(doc.ref,{status:'cleanup'});
+        return {...value,referenced:receipt.exists&&receipt.data().uploadId===doc.id};
+      });
+      if(!token)continue;
+      const bucket=admin.storage().bucket(), code=cleanDocId(token.studentCode);
+      const paths=[`homework/${code}/${doc.id}/${token.safeName}`];
+      if(!token.referenced)paths.push(`homework-submitted/${code}/${doc.id}/${token.safeName}`);
+      for(const path of paths){
+        const file=bucket.file(path);let meta;
+        try{[meta]=await file.getMetadata();}catch(error){if(error.code===404)continue;throw error;}
+        await file.delete({ifGenerationMatch:String(meta.generation)});
+      }
+      await doc.ref.delete();
+    }catch(error){console.warn('assignment-upload-cleanup-failed',{code:error.code||'internal'});}
+  }
+  const summaryJobs=await db.collection('_lesson_summary_cleanup').where('eligibleAt','<=',now).limit(50).get();
+  for(const job of summaryJobs.docs){
+    try{await cleanLessonSummaryJob(job.ref,job.data());}catch(error){console.warn('lesson-summary-cleanup',error.message);}
+  }
   const candidates = [];
   for (const collection of VERSIONED_CONTENT_COLLECTIONS) {
     const snap = await db.collection(collection).where('storageCleanupEligibleAt', '<=', now).limit(40).get().catch(() => null);
@@ -5286,6 +5777,84 @@ const CURRICULUM_COLLECTIONS = new Set([
   'assignment_questions', 'question_banks', 'bank_questions', 'monthly_exams',
   'exam_questions_v2', 'teacher_files'
 ]);
+const questionBankBrowse=require('./lib/question-bank-browse');
+const lessonSummary=require('./lib/lesson-summary-image');
+
+async function cleanLessonSummaryJob(jobRef,job){
+  if(!lessonSummary.ownPath(job.path,job.collection,job.id))return;
+  const lesson=await db.collection(job.collection).doc(job.id).get();
+  if(lesson.exists&&lesson.data().summaryImagePath===job.path){await jobRef.delete();return;}
+  await admin.storage().bucket().file(job.path).delete({ignoreNotFound:true});
+  await jobRef.delete();
+}
+
+exports.setLessonSummaryImage = onCall(CALLABLE_OPTIONS,async request=>{
+  const staff=await requireStaff(request,['admin','teacher']);
+  const collection=text(request.data?.collection,80),id=curriculumId(request.data?.id);
+  if(!['lectures','materials'].includes(collection))throw new HttpsError('invalid-argument','نوع المحتوى غير صالح.');
+  const ref=db.collection(collection).doc(id),initial=await ref.get();
+  if(!initial.exists||!lessonSummary.isSummaryTarget(collection,initial.data()))throw new HttpsError('not-found','المحتوى غير موجود.');
+  const expected=text(request.data?.expectedPath,500),previous=text(initial.data().summaryImagePath,500);
+  if(previous!==expected)throw new HttpsError('aborted','الصورة اتغيرت. افتح الدرس من جديد.');
+  const remove=request.data?.remove===true;
+  let next='',jobRef=null;
+  if(!remove){
+    let image;
+    try{image=await lessonSummary.decodeImage(request.data?.base64,request.data?.contentType);}
+    catch(error){throw new HttpsError('invalid-argument',error.message);}
+    next='lesson-summaries/'+collection+'/'+id+'/'+crypto.randomUUID()+'.'+image.extension;
+    jobRef=db.collection('_lesson_summary_cleanup').doc(hash(next));
+    await jobRef.create({collection,id,path:next,eligibleAt:Timestamp.fromMillis(Date.now()+86400000)});
+    try{
+      await admin.storage().bucket().file(next).save(image.bytes,{resumable:false,preconditionOpts:{ifGenerationMatch:0},metadata:{contentType:request.data.contentType,cacheControl:'private, no-store'}});
+    }catch(error){await cleanLessonSummaryJob(jobRef,{collection,id,path:next}).catch(()=>{});throw new HttpsError('internal','تعذر رفع الصورة. الصورة السابقة محفوظة.');}
+  }
+  let oldJob=null;
+  try{
+    await db.runTransaction(async tx=>{
+      const snap=await tx.get(ref);
+      if(!snap.exists||!lessonSummary.isSummaryTarget(collection,snap.data()))throw new HttpsError('not-found','المحتوى غير موجود.');
+      if(text(snap.data().summaryImagePath,500)!==expected)throw new HttpsError('aborted','الصورة اتغيرت. افتح الدرس من جديد.');
+      if(lessonSummary.ownPath(previous,collection,id)){
+        oldJob=db.collection('_lesson_summary_cleanup').doc(hash(previous));
+        tx.set(oldJob,{collection,id,path:previous,eligibleAt:Timestamp.now()});
+      }
+      tx.update(ref,{summaryImagePath:next,summaryImageUpdatedAt:FieldValue.serverTimestamp(),summaryImageUpdatedBy:staff.uid});
+      if(jobRef)tx.delete(jobRef);
+    });
+  }catch(error){if(jobRef)await cleanLessonSummaryJob(jobRef,{collection,id,path:next}).catch(()=>{});throw error;}
+  if(oldJob)await cleanLessonSummaryJob(oldJob,{collection,id,path:previous}).catch(error=>console.warn('lesson-summary-cleanup',error.message));
+  return {ok:true,hasSummaryImage:!!next,summaryImagePath:next};
+});
+
+exports.getLessonSummaryImage = onCall(CALLABLE_OPTIONS,async request=>{
+  const staffPreview=request.data?.staffPreview===true;
+  if(staffPreview)await requireStaff(request,['admin','teacher']);
+  const code=normalizeCode(request.data?.studentCode);
+  if(!staffPreview)await requirePortalSession(request,code,['student']);
+  const collection=text(request.data?.collection,80),id=curriculumId(request.data?.id);
+  if(!['lectures','materials'].includes(collection))throw new HttpsError('invalid-argument','نوع المحتوى غير صالح.');
+  let student=null;
+  if(!staffPreview){
+    await rateLimitPublic('lesson-summary',code+':'+id,request,20,60,60000);
+    student=(await getStudentPortalByCode(code)).data;requireApprovedStudent(student);
+  }
+  const snap=await db.collection(collection).doc(id).get(),lesson=snap.data();
+  if(!snap.exists||!lessonSummary.isSummaryTarget(collection,lesson))throw new HttpsError('not-found','المحتوى غير موجود.');
+  const visible=staffPreview||(collection==='materials'?reusableLearningContentIsVisible(lesson):contentIsOpen(lesson));
+  if(!staffPreview&&(!visible||!learningTargetMatchesStudent(lesson,student)||
+    !learningContentAccessAllowed(lesson,student,collection)))throw new HttpsError('permission-denied','الصورة غير متاحة لهذا الطالب.');
+  const path=text(lesson.summaryImagePath,500);
+  if(staffPreview&&!path)return {url:'',summaryImagePath:''};
+  if(!lessonSummary.ownPath(path,collection,id))throw new HttpsError('not-found','لا توجد صورة ملخص.');
+  const file=admin.storage().bucket().file(path),[exists]=await file.exists();
+  if(!exists){
+    if(staffPreview)return {url:'',summaryImagePath:path,missing:true};
+    throw new HttpsError('not-found','ملف صورة الملخص غير موجود.');
+  }
+  const [url]=await file.getSignedUrl({action:'read',expires:Date.now()+5*60000});
+  return {url,expiresIn:300,...(staffPreview?{summaryImagePath:path}:{})};
+});
 const TEACHER_ONLY_COLLECTIONS = new Set(['teacher_files']);
 const CONTENT_STATUSES = new Set(['draft', 'published', 'hidden']);
 
@@ -5368,6 +5937,7 @@ exports.upsertCurriculumEntity = onCall(CALLABLE_OPTIONS, async request => {
   const existing = await ref.get();
   let raw = request.data?.data || {};
   if (collection === 'question_banks') {
+    if (existing.exists && existing.data().archived === true) throw new HttpsError('failed-precondition', 'لا يمكن تعديل أو نشر بنك مؤرشف.');
     raw = { ...(existing.exists ? existing.data() : {}), ...raw };
     if (raw.lectureId) {
       const source = raw.lectureSource === 'materials' ? 'materials' : 'lectures';
@@ -5378,7 +5948,8 @@ exports.upsertCurriculumEntity = onCall(CALLABLE_OPTIONS, async request => {
       // The parent lesson owns the audience; a bank cannot widen its visibility.
       raw = { ...raw, lectureSource: source, lectureTitle: lesson.title || '',
         grade: lesson.grade, academicYear: lesson.academicYear || '', term: lesson.term || '',
-        group: lesson.group || '', groupId: lesson.scheduleId || lesson.groupId || '', scheduleId: lesson.scheduleId || lesson.groupId || '' };
+        group: lesson.group || '', unitId: lesson.unitId || raw.unitId || '',
+        groupId: lesson.scheduleId || lesson.groupId || '', scheduleId: lesson.scheduleId || lesson.groupId || '' };
     } else { raw.lectureSource = ''; raw.lectureTitle = ''; }
     if (!String(raw.content || '').trim() && !raw.filePath) throw new HttpsError('invalid-argument', 'اكتب أسئلة أو ارفع ملف PDF.');
     if (raw.filePath && raw.filePath !== existing.data()?.filePath) {
@@ -5387,7 +5958,8 @@ exports.upsertCurriculumEntity = onCall(CALLABLE_OPTIONS, async request => {
       const [metadata] = await pdfFile.getMetadata();
       if (metadata.contentType !== 'application/pdf' || Number(metadata.size) <= 0 || Number(metadata.size) > 15 * 1024 * 1024) throw new HttpsError('invalid-argument', 'اختر PDF صحيحًا حتى 15MB.');
       const [signature] = await pdfFile.download({ start: 0, end: 4, validation: false });
-      if (signature.toString('ascii') !== '%PDF-') throw new HttpsError('invalid-argument', 'محتوى الملف ليس PDF صحيحًا.');
+      const [tail] = await pdfFile.download({ start: Math.max(0, Number(metadata.size) - 1024), validation: false });
+      if (signature.toString('ascii') !== '%PDF-' || !/%%EOF[\x00\t\n\f\r ]*$/.test(tail.toString('latin1'))) throw new HttpsError('invalid-argument', 'محتوى الملف ليس PDF صحيحًا.');
       raw.contentType = 'application/pdf';
     }
   }
@@ -5399,11 +5971,20 @@ exports.upsertCurriculumEntity = onCall(CALLABLE_OPTIONS, async request => {
     if(rawLink&&!link)throw new HttpsError('invalid-argument','اكتب رابط Google Drive صحيحًا باستخدام HTTPS.');
     payload.lectureCategory=category;payload.linkUrl=link;
   }
-  await ref.set({
+  const writeData = {
     ...payload,
     createdAt: existing.exists ? (existing.data().createdAt || FieldValue.serverTimestamp()) : FieldValue.serverTimestamp(),
     createdBy: existing.exists ? (existing.data().createdBy || staff.uid) : staff.uid
-  }, { merge: true });
+  };
+  if (collection === 'question_banks') {
+    await db.runTransaction(async transaction => {
+      const current = await transaction.get(ref);
+      if (current.exists && current.data().archived === true) throw new HttpsError('failed-precondition', 'لا يمكن تعديل أو نشر بنك مؤرشف.');
+      transaction.set(ref, writeData, { merge: true });
+    });
+  } else {
+    await ref.set(writeData, { merge: true });
+  }
   await serverActivity(staff, existing.exists ? 'تعديل محتوى تعليمي' : 'إنشاء محتوى تعليمي', { collection, id, title: payload.title });
   return { ok: true, id, collection };
 });
@@ -5429,7 +6010,11 @@ exports.listCurriculumAdmin = onCall(CALLABLE_OPTIONS, async request => {
     query = query.startAfter(Number(cursor)); // Compatibility with older clients.
   }
   const snap = await query.limit(pageSize + 1).get(), docs = snap.docs.slice(0, pageSize), last = docs.at(-1);
-  return { rows: docs.map(doc => ({ ...doc.data(), id: doc.id, grade: canonicalAcademicLabel(doc.data().grade) })), hasMore: snap.size > pageSize, nextCursor: snap.size > pageSize && last ? { order: Number(last.data().order || 0), id: last.id } : null };
+  const rows = docs.map(doc => ({ ...doc.data(), id: doc.id, grade: canonicalAcademicLabel(doc.data().grade) }));
+  const filters = collection === 'question_banks' ? request.data?.bankFilters : null;
+  return { rows: filters ? rows.filter(row => questionBankBrowse.matches(row, filters)) : rows,
+    scannedCount: rows.length, hasMore: snap.size > pageSize,
+    nextCursor: snap.size > pageSize && last ? { order: Number(last.data().order || 0), id: last.id } : null };
 });
 
 exports.deleteCurriculumEntity = onCall(CALLABLE_OPTIONS, async request => {
@@ -5521,6 +6106,7 @@ function publicLecture(data, id, progress = {}) {
     learningObjectives: Array.isArray(data.learningObjectives) ? data.learningObjectives : [],
     lectureCategory: data.lectureCategory==='practical'?'practical':'theory', linkUrl: curriculumDriveUrl(data.linkUrl),
     hasFile: Boolean(text(data.filePath, 500)), contentType: text(data.fileType || data.contentType, 100),
+    hasSummaryImage: lessonSummary.ownPath(data.summaryImagePath,'lectures',id),
     allowDownload: data.allowDownload === true, coverPath: text(data.coverPath, 500),
     openAt: data.openAt || null, closeAt: data.closeAt || null,
     progress: Math.max(0, Math.min(100, Number(progress.percent || 0))),

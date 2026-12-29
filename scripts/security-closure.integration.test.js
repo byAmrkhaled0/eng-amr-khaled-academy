@@ -4,7 +4,7 @@ const s=require('./testing/security-emulator');let tokens;
 const action='parent-monthly-report-student-v678';
 const quota=()=>s.db.doc('_rate_limits/'+crypto.createHash('sha256').update(action+':'+s.code).digest('hex').slice(0,40));
 const report=(token=tokens.parent,extra={})=>s.call('getParentMonthlyReport',s.portal(token,s.code,{monthKey:'2026-09',...extra}));
-test.before(async()=>{tokens=await s.seed();});
+test.before(async()=>{tokens=await s.seed();await require('./testing/emulator-settle').waitForEmulatorQuiet();});
 test('parent report permits last budget slot then blocks even with a different month',async()=>{
  await quota().set({action,count:19,windowStartedAt:Date.now()});
  assert.equal((await report()).student.studentCode,s.code);

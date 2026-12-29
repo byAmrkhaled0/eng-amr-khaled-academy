@@ -1,16 +1,24 @@
-const CACHE_NAME = "technominds-v70-0-11-complete-report-attendance-v12-unified-push-v13-mobile-qr-v14-release-review-v15-service-parity-v16-parent-report-v17-bulk-questions-v18-fill-v19-individual-v20-product-v21";
+const CACHE_NAME = "technominds-v70-0-11-complete-report-attendance-v12-unified-push-v13-mobile-qr-v14-release-review-v15-service-parity-v16-parent-report-v17-bulk-questions-v18-fill-v19-individual-v20-product-v21-public-ui-v15";
 const ASSET_VERSION = "70.0.11";
 // Build fills these hashes; source previews continue to use the release URLs.
 const ASSET_REVISIONS = {};
+const SHELL_ASSET_DEPENDENCIES = [];
 const APP_SHELL = [
+  "/assets/account-domain.js", "/assets/v56-fixes.js", "/assets/fonts/cairo-arabic-variable.woff2",
+  "/assets/assessment-code-editor.js", "/assets/assessment-code-editor.css",
+  "/assets/portal-experience.css", "/assets/portal-entry.js", "/assets/account-platform.js",
+  "/assets/student-learning-visual-v1.webp", "/assets/parent-learning-visual-v1.webp",
+  "/assets/track-photos/programming.webp", "/assets/track-photos/ai.webp", "/assets/track-photos/robotics.webp", "/assets/track-photos/electronics.webp",
+  "/assets/pwa-install.js",
+  "/assets/techno-assistant-mark.svg", "/assets/mobile-icons/home.svg", "/assets/mobile-icons/paths.svg", "/assets/mobile-icons/booking.svg", "/assets/mobile-icons/leaders.svg", "/assets/mobile-icons/more.svg",
   "/", "/index.html", "/student.html", "/parent.html", "/exams.html", "/materials.html", "/theory-lectures.html", "/questions.html", "/practical.html", "/learning-path.html", "/about.html", "/reviews.html", "/privacy.html",
   "/terms.html", "/offline.html", "/assets/site.css", "/assets/v55.css",
   "/assets/v56.css", "/assets/v60-technominds.css", "/assets/v61-design.css", "/assets/v65-redesign.css", "/assets/v67-learning-hub.css", "/assets/v674-admin.css", "/assets/theme-init.js", "/assets/app.js", "/assets/portal-results.js", "/assets/student-grade-records.js", "/assets/practical.js", "/assets/firebase-sync.js",
   "/assets/firebase-config.js", "/assets/v53-upgrades.js", "/assets/v65-enhancements.js", "/assets/offline-attendance.js", "/assets/curriculum-student.js",
-  "/assets/technominds-logo.png", "/assets/technominds-logo.webp",
+  "/assets/technominds-logo.png", "/assets/technominds-logo.webp", "/assets/amr-khaled-portfolio-logo.webp", "/assets/eng-amr-khaled-about.webp", "/assets/techno-assistant.svg", "/assets/public-redesign.css", "/assets/public-experience.css", "/assets/eng-amr-khaled-suit-cutout.webp",
   "/assets/amr-khaled-profile.webp", "/site-manifest.json", "/teacher-manifest.json"
 ];
-const VERSIONED_APP_SHELL=APP_SHELL.map(url=>/\.(?:css|js)$/.test(url)?`${url}?v=${ASSET_VERSION}${ASSET_REVISIONS[url]?`&rev=${ASSET_REVISIONS[url]}`:''}`:url);
+const VERSIONED_APP_SHELL=[...APP_SHELL,...SHELL_ASSET_DEPENDENCIES].map(url=>ASSET_REVISIONS[url]?`${url}?v=${ASSET_VERSION}&rev=${ASSET_REVISIONS[url]}`:url);
 const SENSITIVE_NAVIGATION=new Set(['/student.html','/parent.html','/exams.html','/materials.html','/theory-lectures.html','/questions.html','/practical.html','/teacher-login.html']);
 
 // Background FCM uses the browser's standard Push API with no external worker
@@ -46,8 +54,31 @@ self.addEventListener('notificationclick', event => {
 self.addEventListener("install", event => {
   event.waitUntil((async()=>{
     const cache=await caches.open(CACHE_NAME);
-    await Promise.allSettled(VERSIONED_APP_SHELL.map(url=>cache.add(new Request(url,{cache:"reload"}))));
-    // A waiting release activates when existing tabs close, or after explicit update.
+    // Limit install traffic while retaining the complete offline shell.
+    // Reuse only fingerprinted assets whose exact URL is unchanged.
+    const urls=[...new Set(VERSIONED_APP_SHELL)];
+    const previous=(await caches.keys()).filter(key=>key.startsWith('technominds-')&&key!==CACHE_NAME);
+    let cursor=0;
+    const required=new Set(['/','/index.html','/student.html','/parent.html','/offline.html','/assets/portal-experience.css','/assets/portal-entry.js','/assets/account-platform.js','/assets/app.js']);
+    const failures=[];
+    await Promise.all(Array.from({length:Math.min(6,urls.length)},async()=>{
+      while(cursor<urls.length){
+        const url=urls[cursor++];
+        try{
+          let saved;
+          if(url.includes('rev=')){
+            for(const key of previous){
+              saved=await (await caches.open(key)).match(url);
+              if(saved)break;
+            }
+          }
+          if(saved)await cache.put(url,saved);
+          else await cache.add(new Request(url,{cache:"reload"}));
+        }catch(error){if(required.has(url.split('?')[0]))failures.push(url);}
+      }
+    }));
+    if(failures.length)throw new Error('Required offline shell unavailable: '+failures.join(', '));
+    // A waiting release activates when existing tabs close.
   })());
 });
 
@@ -55,12 +86,11 @@ self.addEventListener("activate", event => {
   event.waitUntil((async()=>{
     const keys=await caches.keys();
     await Promise.all(keys.filter(key=>key.startsWith('technominds-')&&key!==CACHE_NAME).map(key=>caches.delete(key)));
-    await self.clients.claim();
+    // Existing documents keep their current controller until navigation.
   })());
 });
 
 self.addEventListener("message", event => {
-  if(event.data && event.data.type==="SKIP_WAITING") self.skipWaiting();
   if(event.data && event.data.type==="CLEAR_OLD_CACHES") event.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(key=>key.startsWith('technominds-')&&key!==CACHE_NAME).map(key=>caches.delete(key)))));
 });
 
@@ -101,6 +131,7 @@ self.addEventListener("fetch", event => {
     return;
   }
 
+  if(url.search && [...url.searchParams.keys()].some(key=>!['v','rev'].includes(key)))return;
   if(url.pathname==="/assets/firebase-config.js"){
     event.respondWith((async()=>{
       try{
@@ -121,9 +152,10 @@ self.addEventListener("fetch", event => {
   if(url.pathname.startsWith("/assets/")){
     event.respondWith((async()=>{
       const cache=await caches.open(CACHE_NAME),cached=await cache.match(request);
-      if(cached&&url.searchParams.get('v')===ASSET_VERSION)return cached;
-      try{const response=await fetch(request);if(response.ok)await cache.put(request,response.clone());return response;}
-      catch(error){if(cached)return cached;throw error;}
+      const revision=ASSET_REVISIONS[url.pathname];
+      if(cached&&revision&&url.searchParams.get('rev')===revision&&url.searchParams.get('v')===ASSET_VERSION)return cached;
+      try{const response=await fetch(request,{cache:'no-cache'});if(response.ok)await cache.put(request,response.clone());return response;}
+      catch(error){if(cached)return cached;if(revision){const shell=await cache.match(url.pathname+'?v='+ASSET_VERSION+'&rev='+revision);if(shell)return shell;}throw error;}
     })());
   }
 });

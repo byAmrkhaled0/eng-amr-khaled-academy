@@ -63,6 +63,15 @@ function setupDuplicateSubmitGuard(){
   },true);
 }
 
+// The production build fills this map with content hashes. Source previews
+// revalidate unversioned assets instead.
+const MF_ASSET_REVISIONS = {};
+function versionAssetUrl(source){
+  const url=new URL(source,document.baseURI);
+  const revision=url.origin===location.origin&&MF_ASSET_REVISIONS[url.pathname];
+  if(revision){url.searchParams.set('v',MF_ASSET_VERSION);url.searchParams.set('rev',revision);}
+  return url;
+}
 function loadLazyScript(key, source, readyCheck){
   if(typeof readyCheck==='function'&&readyCheck())return Promise.resolve(true);
   if(mfLazyScriptPromises[key])return mfLazyScriptPromises[key];
@@ -70,7 +79,7 @@ function loadLazyScript(key, source, readyCheck){
     const script=document.createElement('script');
     script.async=true;
     script.dataset.mfLazy=key;
-    const url=new URL(source,document.baseURI);
+    const url=versionAssetUrl(source);
     if(url.origin===location.origin)url.searchParams.set('v',MF_ASSET_VERSION);
     script.src=url.href;
     script.onload=()=>{
@@ -151,6 +160,25 @@ var icons = {
 };
 
 var PRODUCTION_MODE = true;
+// Consistent outline icons for the student navigation.
+const studentNavigationPaths={
+  studentHome:'<rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/>',
+  studentLessons:'<path d="M12 6c-3-2-6-2-9-1v14c3-1 6-1 9 1 3-2 6-2 9-1V5c-3-1-6-1-9 1Zm0 0v14"/>',
+  studentHomework:'<path d="M6 3h9l4 4v14H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm8 0v5h5M8 12h7M8 16h5"/>',
+  studentExam:'<rect x="5" y="5" width="14" height="16" rx="3"/><path d="M9 5V3h6v2M9 12l2 2 4-4M9 17h6"/>',
+  studentGrades:'<path d="M4 20h16M7 16v-4m5 4V8m5 8V4"/>',
+  studentAttendance:'<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18m-13 5 2 2 5-5"/>',
+  studentPresent:'<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>',
+  studentAbsent:'<circle cx="12" cy="12" r="9"/><path d="m9 9 6 6m0-6-6 6"/>',
+  studentAward:'<circle cx="12" cy="9" r="6"/><path d="m8 14-2 7 6-3 6 3-2-7M12 6l1 2 2 .5-1.5 1.5.4 2-1.9-1-1.9 1 .4-2L9 8.5l2-.5Z"/>',
+  studentPractice:'<rect x="5" y="5" width="14" height="14" rx="3"/><path d="M9 9h6v6H9zM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3"/>',
+  studentPayments:'<rect x="3" y="6" width="18" height="14" rx="3"/><path d="M3 10h18m-6 5h3M6 6V4h12v2"/>',
+  studentTransfer:'<path d="M4 8h15l-3-3m3 3-3 3M20 16H5l3-3m-3 3 3 3"/>',
+  studentAlerts:'<path d="M18 9a6 6 0 0 0-12 0c0 5-2 7-3 8h18c-1-1-3-3-3-8ZM10 20h4"/>'
+};
+for(const [name,paths] of Object.entries(studentNavigationPaths)){
+  icons[name]='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+paths+'</svg>';
+}
 var appDataLoadFailed = false;
 
 function iconNameToKey(name){return String(name||'').replace(/-([a-z])/g,(_,c)=>c.toUpperCase());}
@@ -172,6 +200,13 @@ function googleDriveUrl(value){const raw=httpsFileUrl(value);if(!raw)return '';r
 function internalRouteUrl(value){const raw=String(value??'');if(!raw||/^[a-z][a-z0-9+.-]*:/i.test(raw)||raw.startsWith('//')||/[\u0000-\u0020\u007f\\]/.test(raw))return '';try{return new URL(raw,location.href).origin===location.origin?raw:'';}catch(_){return '';}}
 function legacyRasterDataUrl(value){const raw=String(value??'');return /^data:image\/(?:png|jpeg|webp|gif);base64,[a-z0-9+/=]+$/i.test(raw)?raw:'';}
 function attachmentUrl(value){return httpsFileUrl(value)||legacyRasterDataUrl(value);}
+function requireCurriculumFileUrl(value){
+  const raw=String(value||''),runtime=window.TM_LOCAL_EMULATORS;
+  if(window.TM_LOCAL_PREVIEW===true&&runtime?.projectId==='demo-technominds'&&['127.0.0.1','localhost'].includes(location.hostname)&&Number.isInteger(runtime.storage)&&runtime.storage>=1024&&runtime.storage<=65535&&!/[\u0000-\u0020\u007f]/.test(raw)){
+    try{const url=new URL(raw);if(url.origin==='http://127.0.0.1:'+runtime.storage&&!url.username&&!url.password&&url.pathname.startsWith('/demo-technominds.appspot.com/'))return url.href;}catch(_){}
+  }
+  return requireHttpsFileUrl(value);
+}
 function requireHttpsFileUrl(value){const url=httpsFileUrl(value);if(!url)throw new Error('رابط الملف غير صالح.');return url;}
 const TM_RENDER_ACTIONS=new Set(["downloadParentSummary","openPaymentReminder","confirmPaymentReminder","openOverduePayments","approveBooking","approveReview","confirmStudentGroupMove","copyBookingCode","copyParentReport","copyStudentCodes","correctAttendanceRecord","correctAttempt","deleteBooking","deleteClientError","deleteItem","deleteSchedule","deleteStudent","downloadAutomaticBackup","editLiveExam","editPracticalLecture","editSchedule","editStudent","editStudentBasics","goAdminSection","grantHomeworkRetakeAdmin","markStudentPaid","moveStudentToGroup","openAdminExamDetails","recoverExpiredExamSessions","openClassSession","openHomeworkAdminFile","openMonthlyPaymentForm","openPaperExamGrades","openParentWhatsApp","openStudentGroupManager","printStudentReport","quickPresent","regenerateStudentCode","removeLearningContent","restoreArchivedContent","restoreAutomaticBackup","reviewStudentTransferRequestAdmin","saveAttemptCorrection","saveHomeworkCorrection","saveStudentGroupChange","sendAbsenceWarningWhatsApp","sendExamGradeToParent","sendParentMonthlyReport","setAttendanceStatus","setPaid","setSessionAttendance","setSessionPractical","toggleClassProgress","toggleLiveExam","toggleLiveHomework","toggleSchedule"]);
 function renderActionAttrs(name,args=[],element=false){if(!TM_RENDER_ACTIONS.has(name))throw new Error('Unknown renderer action');return `data-tm-action="${esc(name)}" data-tm-args="${esc(JSON.stringify(args))}"${element?' data-tm-element="last"':''}`;}
@@ -190,7 +225,7 @@ function canonicalAcademicKey(value){
     'اساسيات برمجه':'اساسيات برمجة','اساسيات python':'اساسيات برمجة','اساسيات بايثون':'اساسيات برمجة','تطبيقات ومراجعة':'اساسيات برمجة','تطبيقات و مراجعة':'اساسيات برمجة',
     'مبتدئين برمجة':'أساسيات برمجة','مبتدئين برمجه':'أساسيات برمجة','مبتدئين':'أساسيات برمجة'
   };
-  return aliases[key]||key;
+  return academicBaseValue(aliases[key]||key);
 }
 function canonicalAcademicLabel(value){const key=canonicalAcademicKey(value),labels=new Map(GRADES.map(label=>[academicBaseValue(label),label]));return labels.get(key)||String(value||'').trim();}
 function sameAcademicValueClient(left,right){const a=canonicalAcademicKey(left),b=canonicalAcademicKey(right);return Boolean(a&&b&&a===b);}
@@ -345,37 +380,36 @@ function refreshActiveViews(){
 function setupUnifiedHeader(){
   const file=(location.pathname.split('/').pop()||'index.html').toLowerCase();
   if(file==='teacher-login.html')return;
-  const portal=file==='student.html'||file==='parent.html';
   let header=document.querySelector('.site-header');
   if(!header){header=document.createElement('header');header.className='site-header';document.body.insertAdjacentElement('afterbegin',header);}
-  const links=portal?[['index.html','الرئيسية'],['student.html','الطالب'],['parent.html','ولي الأمر'],['index.html#booking','الحجز']]:[['index.html','الرئيسية'],['index.html#tracks','المسارات'],['index.html#top-students','أوائل الشهر'],['about.html','عن م. عمرو'],['reviews.html','الآراء'],['index.html#contact','تواصل معنا']];
+  const links=[['index.html','الرئيسية'],['index.html#tracks','المسارات'],['index.html#top-students','أوائل الشهر'],['about.html','عن م. عمرو'],['reviews.html','الآراء'],['index.html#contact','تواصل معنا']];
   const secondary=[['parent.html','ولي الأمر'],['materials.html','محاضرات عملي'],['theory-lectures.html','محاضرات نظري'],['practical.html','المعمل العملي'],['questions.html','بنوك الأسئلة'],['exams.html','الاختبارات']];
-  const link=([href,label])=>{const [target,hash='']=href.split('#'),active=hash?file==='index.html'&&location.hash===('#'+hash):target===file&&!location.hash;return '<a href="'+href+'"'+(active?' class="active" aria-current="page"':'')+'>'+label+'</a>';};
-  header.innerHTML='<div class="container navbar"><a aria-label="Techno Minds" class="logo" href="index.html"><img src="assets/technominds-logo.webp" width="40" height="40" alt=""><span>TECHNO <b>MINDS</b><small>Programming &amp; AI</small></span></a><nav aria-label="روابط الموقع" class="navlinks">'+links.map(link).join('')+(!portal?'<details class="tm-header-more"><summary aria-label="المزيد: المحاضرات والاختبارات وولي الأمر">المزيد</summary><div>'+secondary.map(link).join('')+'</div></details>':'')+'</nav><div class="header-actions"><button aria-label="تغيير الوضع" class="theme-toggle" id="themeToggle" type="button"></button>'+(!portal?'<a class="btn primary tm-header-login" href="student.html" aria-label="دخول بوابة الطالب"><span data-icon="user" aria-hidden="true"></span> دخول الطالب</a><a class="btn gold tm-header-booking" href="index.html#booking"><span data-icon="calendar" aria-hidden="true"></span> احجز الآن</a>':'')+'</div></div>';
+  const glyphs=['home','book-open','star','user','clipboard','phone','users','book-open','file-text','code','clipboard','calendar'];
+  const iconsByHref=Object.fromEntries([...links,...secondary].map(([href],i)=>[href,glyphs[i]]));
+  const link=([href,label])=>{const [target,hash='']=href.split('#'),active=hash?file==='index.html'&&location.hash===('#'+hash):target===file&&!location.hash;return '<a href="'+href+'"'+(active?' class="active" aria-current="page"':'')+'><span data-icon="'+iconsByHref[href]+'" aria-hidden="true"></span><span>'+label+'</span></a>';};
+  header.innerHTML='<div class="container navbar"><a aria-label="Techno Minds" class="logo" href="index.html"><img src="'+versionAssetUrl('assets/technominds-logo.webp').href+'" width="40" height="40" alt=""><span>TECHNO <b>MINDS</b><small>Programming &amp; AI</small></span></a><nav aria-label="روابط الموقع" class="navlinks">'+links.map(link).join('')+'<details class="tm-header-more"><summary aria-label="المزيد: المحاضرات والاختبارات وولي الأمر"><span data-icon="menu" aria-hidden="true"></span>المزيد</summary><div>'+secondary.map(link).join('')+'</div></details></nav><div class="header-actions"><button aria-label="تغيير الوضع" class="theme-toggle" id="themeToggle" type="button"></button><a class="btn primary tm-header-login" href="student.html" aria-label="دخول بوابة الطالب"><span data-icon="user" aria-hidden="true"></span> دخول الطالب</a><a class="btn gold tm-header-booking" href="index.html#booking"><span data-icon="calendar" aria-hidden="true"></span> احجز الآن</a></div></div>';
+  if(file==='student.html')header.querySelector('.tm-header-login')?.remove();
 }
 
 function setupResourceAccountHeader(student){
   if(!student?.studentCode||document.body.classList.contains('tm-account-active'))return;
-  const header=document.querySelector('.site-header'),bar=header?.querySelector('.navbar');if(!bar||header.classList.contains('tm-resource-account-header'))return;
+  const header=document.querySelector('.site-header'),bar=header?.querySelector('.navbar');if(!bar||header.dataset.resourceReturn)return;
   const nav=bar.querySelector('.navlinks')||document.querySelector('.v56-public-menu .navlinks');if(!nav)return;
   if(nav.parentElement!==bar)bar.insertBefore(nav,bar.querySelector('.header-actions'));
-  const back=document.createElement('a');back.href=portalUrl('student.html',student.studentCode);back.className='small-btn';back.textContent='العودة لحساب الطالب ←';nav.replaceChildren(back);
-  header.classList.add('tm-resource-account-header');document.body.classList.add('tm-resource-account-active');
-  bar.querySelectorAll('.tm-header-login,.tm-header-booking,.v56-site-menu-button').forEach(node=>node.remove());
-  document.querySelector('.v56-public-menu')?.remove();document.querySelector('.v56-public-menu-backdrop')?.remove();document.querySelector('.mobile-bottom')?.remove();
-  document.body.classList.remove('v56-public-menu-open','mobile-nav-active');document.documentElement.classList.remove('v56-public-menu-open');
+  const back=document.createElement('a');back.href=portalUrl('student.html',student.studentCode);back.textContent='العودة لحساب الطالب ←';
+  (nav.querySelector('.tm-header-more > div')||nav).append(back);
+  header.dataset.resourceReturn='true';
 }
 function setupPublicAppNavigation(){
-  if(document.body.classList.contains('tm-portal'))return;
   const nav=document.querySelector('.mobile-bottom');if(!nav||nav.dataset.accountMarketing)return;nav.dataset.accountMarketing='true';
   let more=nav.querySelector('.tm-public-more');
-  if(!more){more=document.createElement('details');more.className='tm-public-more';more.innerHTML='<summary aria-label="الأقسام: الحسابات والمحتوى والاختبارات"><span data-icon="menu"></span><span>الأقسام</span></summary><div class="tm-public-more-list"></div>';nav.append(more);}
+  if(!more){more=document.createElement('details');more.className='tm-public-more';more.innerHTML='<summary aria-label="الأقسام: الحسابات والمحتوى والاختبارات"><span data-icon="menu"></span><span>المزيد</span></summary><div class="tm-public-more-list"></div>';nav.append(more);}
   const list=more.querySelector('.tm-public-more-list'),links=[...nav.querySelectorAll('a[href]')];
   const take=(href,label,glyph)=>{let item=links.find(a=>a.getAttribute('href')===href);if(!item){item=document.createElement('a');item.href=href;item.innerHTML='<span data-icon="'+glyph+'"></span><span>'+label+'</span>';}return item;};
   const primary=[take('index.html','الرئيسية','home'),take('index.html#tracks','المسارات','book-open'),take('index.html#booking','الحجز','calendar'),take('index.html#top-students','الأوائل','star')];
   links.filter(a=>!primary.includes(a)).forEach(a=>list.append(a));
   primary.forEach(a=>nav.insertBefore(a,more));
-  const summary=more.querySelector('summary');list.id='tmPublicMoreList';summary.setAttribute('aria-controls',list.id);summary.setAttribute('aria-expanded',String(more.open));
+  const summary=more.querySelector('summary');summary.querySelector('span:last-child').textContent='المزيد';summary.setAttribute('aria-label','المزيد: الحسابات والمحتوى والاختبارات');list.id='tmPublicMoreList';summary.setAttribute('aria-controls',list.id);summary.setAttribute('aria-expanded',String(more.open));
   more.addEventListener('toggle',()=>summary.setAttribute('aria-expanded',String(more.open)));
   document.addEventListener('click',event=>{if(more.open&&!more.contains(event.target))more.open=false;});
   document.addEventListener('keydown',event=>{if(event.key==='Escape'&&more.open){event.preventDefault();more.open=false;summary.focus({preventScroll:true});}});
@@ -624,7 +658,44 @@ function setupAssessmentCopyGuard(){
   document.addEventListener('dragstart',event=>{if(selectedPrompt(event)){event.preventDefault();notify();}});
 }
 
-function homeworkQuestionHtml(question,index){const type=['mcq','truefalse','code','text','fill'].includes(question.type)?question.type:'text';if(type==='mcq'||type==='truefalse')return `<fieldset class="homework-question-card" data-homework-question="${index}"><legend data-assessment-copy="prompt">${index+1}. ${esc(question.question)} <small>(${esc(question.mark||1)} درجة)</small></legend><div class="assignment-choices">${(question.choices||[]).map((choice,choiceIndex)=>`<label><input type="radio" name="q${index}" value="${choiceIndex}" required><span data-assessment-copy="choice">${esc(choice)}</span></label>`).join('')}</div></fieldset>`;return `<label class="homework-question-card ${type==='code'?'assignment-code-answer':'assignment-text-answer'}" data-homework-question="${index}">${type==='code'?`<span>السؤال ${index+1} <small>(${esc(question.mark||1)} درجة)</small></span><span data-assessment-copy="prompt" data-assessment-code-prompt>${esc(question.question)}</span>`:`<span data-assessment-copy="prompt">${index+1}. ${esc(question.question)} <small>(${esc(question.mark||1)} درجة)</small></span>`}<textarea name="q${index}" rows="${type==='code'?9:type==='fill'?2:5}" maxlength="${type==='code'?20000:5000}" required ${type==='code'?`dir="ltr" spellcheck="false" data-assessment-code-editor data-code-language="${esc(question.language||'Code')}"`:''} placeholder="${type==='code'?'اكتب الكود هنا':type==='fill'?'أكمل الفراغ بإجابتك':'اكتب إجابتك هنا'}">${type==='code'?esc(question.starterCode||''):''}</textarea></label>`;}
+// Only explicit fenced blocks receive code formatting. Written bank text stays text.
+window.tmQuestionBankWrittenHtml=function(value){
+  const source=String(value??'').replace(/\r\n?/g,'\n'),fence=String.fromCharCode(96).repeat(3);
+  const pattern=new RegExp(fence+'([a-zA-Z0-9_+#.-]*)[^\\S\\n]*\\n([\\s\\S]*?)'+fence,'g');
+  let html='',offset=0;
+  for(const match of source.matchAll(pattern)){
+    html+=esc(source.slice(offset,match.index));
+    html+='<span class="tm-homework-code-block" dir="ltr" data-assessment-code-prompt data-code-language="'+esc(match[1])+'">'+esc(match[2])+'</span>';
+    offset=match.index+match[0].length;
+  }
+  return html+esc(source.slice(offset));
+};
+function homeworkQuestionHtml(question,index){const type=['mcq','truefalse','code','text','fill'].includes(question.type)?question.type:'text';if(type==='mcq'||type==='truefalse')return `<fieldset class="homework-question-card" data-homework-question="${index}"><legend>السؤال ${index+1} <small>· ${esc(question.mark||1)} درجة</small></legend><div class="homework-question-prompt" data-assessment-copy="prompt">${homeworkPromptHtml(question.question)}</div><div class="assignment-choices">${(question.choices||[]).map((choice,choiceIndex)=>`<label><input type="radio" name="q${index}" value="${choiceIndex}" required><span data-assessment-copy="choice">${esc(choice)}</span></label>`).join('')}</div></fieldset>`;return `<label class="homework-question-card ${type==='code'?'assignment-code-answer':'assignment-text-answer'}" data-homework-question="${index}">${type==='code'?`<span>السؤال ${index+1} <small>(${esc(question.mark||1)} درجة)</small></span>${`<span data-assessment-copy="prompt">${homeworkPromptHtml(question.question,true)}</span>`}`:`<span data-assessment-copy="prompt">${index+1}. ${homeworkPromptHtml(question.question)} <small>(${esc(question.mark||1)} درجة)</small></span>`}<textarea name="q${index}" rows="${type==='code'?9:type==='fill'?2:5}" maxlength="${type==='code'?20000:5000}" required ${type==='code'?`dir="ltr" spellcheck="false" data-assessment-code-editor data-code-language="${esc(question.language||'Code')}"`:''} placeholder="${type==='code'?'اكتب الكود هنا':type==='fill'?'أكمل الفراغ بإجابتك':'اكتب إجابتك هنا'}">${type==='code'?esc(question.starterCode||''):''}</textarea></label>`;}
+function homeworkPromptHtml(value,wholeCode=false){
+  const fence=String.fromCharCode(96).repeat(3),source=String(value??'').replace(/\r\n?/g,'\n');
+  const block=(text,language='')=>'<span class="tm-homework-code-block" dir="ltr" data-assessment-code-prompt'+(language?' data-code-language="'+esc(language)+'"':'')+'>'+esc(text.endsWith('\n')?text.slice(0,-1):text)+'</span>';
+  // Fences identify code independently of the answer type.
+  const pattern=new RegExp(fence+'([a-zA-Z0-9_+#.-]*)[^\\S\\n]*\\n([\\s\\S]*?)'+fence,'g');
+  let last=0,html='';
+  for(const match of source.matchAll(pattern)){html+=esc(source.slice(last,match.index))+block(match[2],match[1]);last=match.index+match[0].length;}
+  if(last)return html+esc(source.slice(last));
+  // Plain code in older questions has no Markdown fence. Keep surrounding
+  // Arabic prose in its original direction and only isolate code lines.
+  const lines=source.split(String.fromCharCode(10));
+  const codeLine=line=>/^\s*(?:<!doctype\s+html|<\/?[a-zA-Z][\w:-]*(?:\s[^>]*|\s*\/?)>|<!--)/i.test(line)||/^\s*(?:def\s+\w+\s*\(|class\s+\w+|(?:async\s+)?function\s*\w*\s*\(|(?:const|let|var|import|from|return|elif|else|for|while|if|public|private|int|void)\b.*[:;{(=]|(?:print|console\.log|printf)\s*\(|#include\s*[<"])/.test(line)||/^\s*[A-Za-z_$][\w.$\[\]]*\s*(?:=(?!=)|\+=|-=|\*=|:=)/.test(line)||/^\s*[A-Za-z_$][\w.$]*\s*\([^\n]*\)\s*;?\s*$/.test(line)||/^\s*(?:[\w$.[\]]+\s*=>|\(?[\w$, ]+\)?\s*=>|lambda\s+\w+\s*:|[\w$.[\]]+\s*(?:===?|!==?|[+*/%<>-])\s*[\w$(])/ .test(line);
+  if(wholeCode&&!/[\u0600-\u06ff]/.test(source)&&
+    (lines.some(codeLine)||/^\s*<\/?[a-zA-Z][^>]*>/.test(source)||/^[\w$.[\]]+\s*;?$/.test(source.trim())))return block(source);
+  if(!lines.some(codeLine))return esc(source);
+  const output=[];let code=[];
+  const flush=()=>{if(code.length){output.push(block(code.join(String.fromCharCode(10))));code=[];}};
+  for(const line of lines){
+    // Unfenced script tags in mixed prose remain inert text.
+    if(/^\s*<script\b/i.test(line)){flush();output.push(esc(line));continue;}
+    if(codeLine(line)||(code.length&&(/^\s+\S/.test(line)||/^\s*[{};]+\s*$/.test(line))))code.push(line);
+    else{flush();output.push(esc(line));}
+  }
+  flush();return output.join(String.fromCharCode(10));
+}
 function homeworkCorrectionHtml(submission){
   if(!submission?.answersRevealed)return '';
   const all=Array.isArray(submission.answers)?submission.answers:[],wrong=Array.isArray(submission.wrongAnswers)?submission.wrongAnswers:all.filter(row=>row.correct===false);
@@ -643,13 +714,14 @@ function studentAssignmentCard(assignment,studentCode,isParent=false,submission=
   if(!isParent&&type==='code')answer=`<label class="assignment-code-answer"><span>كودك — ${esc(assignment.language||'code')}</span><textarea name="answer" data-assessment-code-editor data-code-language="${esc(assignment.language||'Code')}" dir="ltr" rows="9" maxlength="20000" required spellcheck="false">${esc(assignment.starterCode||'')}</textarea></label>`;
   if(!isParent&&type==='text')answer='<label class="assignment-text-answer"><span>إجابتك</span><textarea name="answer" rows="5" maxlength="5000" required placeholder="اكتب إجابة الواجب هنا"></textarea></label>';
   if(!isParent&&type==='multi')answer=`<div class="homework-question-list">${(assignment.questions||[]).map(homeworkQuestionHtml).join('')}</div>`;
+  if(!isParent&&type==='file'&&assignment.submissionMode==='file')answer='<label class="assignment-text-answer"><span>ملف إجابتك</span><input type="file" name="answerFile" accept="application/pdf,image/jpeg,image/png,image/webp" required><small>PDF أو صورة JPG أو PNG أو WebP، حتى 10MB. اختيار الملف لا يُحفظ بعد إغلاق الصفحة.</small></label><button type="button" class="btn ghost" data-cancel-file-upload hidden>إلغاء الرفع</button>';
   const download=assignment.fileUrl?`<a class="btn ghost assignment-download" href="${esc(httpsFileUrl(assignment.fileUrl))}" target="_blank" rel="noopener noreferrer"><span data-icon="book-open"></span> فتح ${esc(assignment.fileName||'ملف الواجب')}</a>`:'';
-  const form=!isParent&&type!=='file'&&!closed&&(!submission||extra)?`<form class="assignment-answer-form" data-student-code="${esc(studentCode)}" data-assignment-id="${esc(assignment.id)}" data-assignment-type="${esc(type)}" ${type==='multi'?'novalidate':''}>${answer}<div class="assignment-submit-row"><span class="assignment-form-state" aria-live="polite">${extra?`المحاولة الإضافية رقم ${esc(assignment.extraAttemptNumber||2)} متاحة الآن.`:''}</span><button class="btn primary" type="submit"><span data-icon="upload"></span> ${extra?'تسليم المحاولة الإضافية':'تسليم الواجب'}</button></div></form>`:'';
+  const form=!isParent&&(type!=='file'||assignment.submissionMode==='file')&&!closed&&(!submission||extra)?`<form class="assignment-answer-form" data-student-code="${esc(studentCode)}" data-assignment-id="${esc(assignment.id)}" data-assignment-type="${esc(type)}" ${type==='multi'?'novalidate':''}>${answer}<div class="assignment-submit-row"><span class="assignment-form-state" aria-live="polite">${extra?`المحاولة الإضافية رقم ${esc(assignment.extraAttemptNumber||2)} متاحة الآن.`:''}</span><button class="btn primary" type="submit"><span data-icon="upload"></span> ${extra?'تسليم المحاولة الإضافية':'تسليم الواجب'}</button></div></form>`:'';
   const max=Number(submission?.maxScore||assignment.totalScore||1),percentage=submission?.score===null||submission?.score===undefined?null:Math.round(Number(submission.score||0)/Math.max(1,max)*100);
   const result=submission?`<div class="homework-submission-result" role="status"><b>${submission.needsManualReview?'تم التسليم وقيد التصحيح':`تم التصحيح: ${esc(submission.score??0)} من ${esc(max)} — ${esc(percentage)}%`}</b><small>المحاولة ${esc(submission.attemptNumber||1)} · ${esc(formatPortalDate(submission.submittedAt)||'')}</small>${submission.needsManualReview?'<p class="homework-review-wait">سيظهر نموذج الحل للأسئلة الخاطئة فور انتهاء المدرس من التصحيح.</p>':homeworkCorrectionHtml(submission)}</div>`:'';
   const status=extra?'محاولة إضافية متاحة':submission?(submission.needsManualReview?'قيد التصحيح':'تم التصحيح'):closed?'انتهى بدون تسليم':'مطلوب الآن';
   const badge=extra?'warn':submission?(submission.needsManualReview?'warn':'good'):closed?'danger':'warn';
-  return `<details class="student-assignment-card"><summary class="student-assignment-head"><div><span class="record-eyebrow">${typeName}${assignment.lessonNumber?` · الحصة ${esc(assignment.lessonNumber)}`:''}</span><h4${form?' data-assessment-copy="prompt"':''}>${esc(assignment.title||'واجب جديد')}</h4><small>${esc(assignment.lessonTitle||'')} · ${due}</small></div><span class="badge ${badge}">${status}</span></summary><div class="student-assignment-body"><p${form?' data-assessment-copy="prompt"':''}>${esc(assignment.description||'')}</p><small>${esc(assignment.questionCount||1)} سؤال · من ${esc(assignment.totalScore||1)} درجة</small>${download}${result}${form}${isParent&&!submission?'<p class="assignment-parent-note">يستطيع الطالب تسليم الواجب من بوابة الطالب.</p>':''}</div></details>`;
+  return `<details class="student-assignment-card"><summary class="student-assignment-head"><span class="student-assignment-icon" data-icon="studentHomework" aria-hidden="true"></span><div><span class="record-eyebrow">${typeName}${assignment.lessonNumber?` · الحصة ${esc(assignment.lessonNumber)}`:''}</span><h4${form?' data-assessment-copy="prompt"':''}>${esc(assignment.title||'واجب جديد')}</h4><small>${esc(assignment.lessonTitle||'')} · ${due}</small></div><span class="badge ${badge}">${status}</span><svg class="student-assignment-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></summary><div class="student-assignment-body"><p${form?' data-assessment-copy="prompt"':''}>${esc(assignment.description||'')}</p><small>${esc(assignment.questionCount||1)} سؤال · من ${esc(assignment.totalScore||1)} درجة</small>${download}${result}${!isParent&&submission?.answerType==='file'&&submission?.id?`<button type="button" class="btn ghost" data-open-assignment-file="${esc(submission.id)}" data-student-code="${esc(studentCode)}">فتح ملف الإجابة</button>`:''}${form}${isParent&&!submission?'<p class="assignment-parent-note">يستطيع الطالب تسليم الواجب من بوابة الطالب.</p>':''}</div></details>`;
 }
 const MONTHLY_REPORT_POLICY='monthly-v12-scheduled-session-attendance';
 function compatibleMonthlyReport(report,code){return report?.schemaVersion===11&&report.policyVersion===MONTHLY_REPORT_POLICY&&report.student?.studentCode===code&&/^\d{4}-\d{2}$/.test(report.monthKey)&&typeof report.monthlyTitle==='string'&&!!report.attendance&&!!report.homework&&!!report.results&&typeof report.level==='string'&&Object.prototype.hasOwnProperty.call(report,'overallScore');}
@@ -700,7 +772,8 @@ function studentProfileHTML(raw, isParent=false){
   const periodPayments=monthlyPayments.filter(row=>row.month===paymentPeriod.month&&row.academicYear===paymentPeriod.academicYear);
   const periodDue=periodPayments.reduce((sum,row)=>sum+Number(row.expectedAmount||0),0);
   const periodPaid=periodPayments.reduce((sum,row)=>sum+Number(row.paidAmount||0),0);
-  const paymentLabel=st.paymentHistoryUnavailable?'الحالة غير متاحة':periodPaid<=0?'لم يتم الدفع':periodDue>periodPaid?'دفع جزئي':'تم الدفع';
+  const paymentLabels={paid:'تم الدفع',partial:'دفع جزئي',unpaid:'لم يتم الدفع',exempt:'معفى',free:'مجاني',unconfigured:'السعر غير مؤكد',review:'يحتاج مراجعة مالية'};
+  const paymentLabel=st.paymentHistoryUnavailable?'الحالة غير متاحة':paymentLabels[st.paymentAccountState?.status]||(periodPaid<=0?'لم يتم الدفع':periodDue>periodPaid?'دفع جزئي':'تم الدفع');
   const initials=String(st.name||'ط').trim().split(/\s+/).slice(0,2).map(x=>x[0]||'').join('');
   const gradeCards=()=>grades.length?grades.slice(0,12).map(g=>{
     const hasScore=g.score!==null&&g.score!==undefined&&g.score!=='';
@@ -710,7 +783,7 @@ function studentProfileHTML(raw, isParent=false){
   const cairoParts=new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Cairo',year:'numeric',month:'2-digit'}).formatToParts(new Date()),currentAttendanceMonth=`${cairoParts.find(x=>x.type==='year')?.value}-${cairoParts.find(x=>x.type==='month')?.value}`;
   const attendanceMonthKeys=[...new Set([currentAttendanceMonth,...attendance.map(row=>String(row.date||'').slice(0,7)).filter(key=>/^\d{4}-\d{2}$/.test(key))])].sort().reverse();
   const attendanceMonthLabel=key=>{const [year,month]=key.split('-').map(Number);return new Intl.DateTimeFormat('ar-EG',{timeZone:'Africa/Cairo',year:'numeric',month:'long'}).format(new Date(Date.UTC(year,month-1,2)));};
-  const attendanceMonthView=key=>{const rows=attendance.filter(row=>String(row.date||'').startsWith(key)),summary=monthlyReport?.monthKey===key?monthlyReport.attendance:null,present=summary?.present??null,absent=summary?.absent??null,total=summary?.required??null,pct=summary?.percentage??null,cards=rows.length?rows.map(r=>`<article class="student-record-card"><div><span class="record-eyebrow">${esc(formatTime12(r.time)||'موعد الحصة')}</span><h4>${esc(r.date||'-')}</h4><small>${esc(r.group||st.group||'-')}</small></div><span class="badge ${statusClass(r.status)}">${arStatus(r.status)}</span></article>`).join(''):'<div class="portal-empty"><span class="iconbox" data-icon="calendar"></span><h3>لا توجد حصص مسجلة في هذا الشهر</h3><p>يبدأ عداد كل شهر من الصفر وتظل الشهور السابقة محفوظة في الفلتر.</p></div>';return `<div class="attendance-month-view ${key===currentAttendanceMonth?'show':''}" data-attendance-month-view="${esc(key)}"><div class="attendance-mini-kpis"><span><b>${total??'—'}</b> إجمالي الحصص</span><span><b>${present??'—'}</b> حضور</span><span><b>${absent??'—'}</b> غياب</span><span><b>${pct==null?'—':`${pct}%`}</b> النسبة</span></div><div class="student-record-list">${cards}</div></div>`;};
+  const attendanceMonthView=key=>{const rows=attendance.filter(row=>String(row.date||'').startsWith(key)),summary=monthlyReport?.monthKey===key?monthlyReport.attendance:null,present=summary?.present??null,absent=summary?.absent??null,total=summary?.required??null,pct=summary?.percentage??null,cards=rows.length?rows.map(r=>`<article class="student-record-card"><div><span class="record-eyebrow">${esc(formatTime12(r.time)||'موعد الحصة')}</span><h4>${esc(r.date||'-')}</h4><small>${esc(r.group||st.group||'-')}</small></div><span class="badge ${statusClass(r.status)}">${arStatus(r.status)}</span></article>`).join(''):'<div class="portal-empty"><span class="iconbox" data-icon="calendar"></span><h3>لا توجد حصص مسجلة في هذا الشهر</h3><p>يبدأ عداد كل شهر من الصفر وتظل الشهور السابقة محفوظة في الفلتر.</p></div>';return `<div class="attendance-month-view ${key===currentAttendanceMonth?'show':''}" data-attendance-month-view="${esc(key)}"><div class="attendance-mini-kpis"><span class="student-metric-tile"><span data-icon="studentAttendance" aria-hidden="true"></span><b>${total??'—'}</b><small>إجمالي الحصص</small></span><span class="student-metric-tile"><span data-icon="studentPresent" aria-hidden="true"></span><b>${present??'—'}</b><small>حضور</small></span><span class="student-metric-tile"><span data-icon="studentAbsent" aria-hidden="true"></span><b>${absent??'—'}</b><small>غياب</small></span><span class="student-metric-tile"><span data-icon="studentGrades" aria-hidden="true"></span><b>${pct==null?'—':`${pct}%`}</b><small>النسبة</small></span></div><div class="student-record-list">${cards}</div></div>`;};
   const homeworkCards=()=>homeworks.length?homeworks.slice(0,12).map(h=>{const graded=h.score!==null&&h.score!==undefined&&Number(h.maxScore||h.totalScore||0)>0,max=Number(h.maxScore||h.totalScore||100),percent=graded?Math.round(Number(h.score)/max*100):null;return `<article class="student-record-card"><div><span class="record-eyebrow">واجب دراسي</span><h4>${esc(h.title||h.homeworkTitle||'واجب')}</h4><small>${graded?`${esc(h.score)} من ${esc(max)} · ${esc(percent)}%`:esc(h.notes||formatPortalDate(h.date||h.submittedAt)||'بانتظار التصحيح')}</small></div><span class="badge ${graded?'good':classRecordComplete(h)?'warn':'warn'}">${graded?`${esc(percent)}%`:esc(h.status||(classRecordComplete(h)?'قيد التصحيح':'قيد المتابعة'))}</span></article>`;}).join(''):'<div class="portal-empty"><span class="iconbox" data-icon="file-text"></span><h3>لا توجد واجبات مسجلة</h3><p>يمكنك رفع ملف الواجب من الزر الموجود بالأسفل.</p></div>';
   const submissionByAssignment=new Map();homeworks.filter(row=>row.assignmentId).forEach(row=>{const key=String(row.assignmentId),current=submissionByAssignment.get(key);if(!current||Number(row.attemptNumber||1)>=Number(current.attemptNumber||1))submissionByAssignment.set(key,row);});
   const assignmentGroups={required:[],pending:[],graded:[],missed:[],extra:[]};
@@ -718,7 +791,7 @@ function studentProfileHTML(raw, isParent=false){
   const assignmentSection=(key,title,badge)=>assignmentGroups[key].length?`<section class="assignment-status-section" data-assignment-section="${key}"><div class="student-panel-title"><h4>${title}</h4><span class="badge ${badge}">${assignmentGroups[key].length}</span></div>${assignmentGroups[key].map((assignment,index)=>`<div ${index>=6?'hidden data-assignment-lazy':''}>${studentAssignmentCard(assignment,st.studentCode,isParent,submissionByAssignment.get(String(assignment.id)))}</div>`).join('')}${assignmentGroups[key].length>6?'<button class="btn ghost assignment-show-more" type="button">عرض المزيد</button>':''}</section>`:'';
   const assignmentCards=()=>assignments.length?[assignmentSection('required','مطلوب الآن','warn'),assignmentSection('extra','محاولة إضافية متاحة','warn'),assignmentSection('pending','تم التسليم وقيد التصحيح','warn'),assignmentSection('graded','تم التصحيح','good'),assignmentSection('missed','انتهى بدون تسليم','danger')].join(''):st.assignmentLoadError?'<div class="portal-empty portal-assignment-error"><span class="iconbox" data-icon="alert-circle"></span><h3>تعذّر تحميل الواجبات</h3><p>نسخة Firebase Functions الخاصة بالواجبات غير متاحة حاليًا. أبلغ المدرس أو حاول بعد قليل.</p></div>':'<div class="portal-empty"><span class="iconbox" data-icon="file-text"></span><h3>لا يوجد واجب جديد لصفك</h3><p>عندما ينشر المدرس الواجب سيظهر هنا تلقائيًا.</p></div>';
   const recitationCards=()=>recitations.length?recitations.slice(0,12).map(r=>`<article class="student-record-card"><div><span class="record-eyebrow">متابعة التطبيق العملي</span><h4>${esc(r.title||'تطبيق عملي الحصة')}</h4><small>${esc(formatPortalDate(r.date||r.createdAt))}</small></div><span class="badge ${classRecordComplete(r)?'good':'warn'}">${esc(r.status||(classRecordComplete(r)?'تم التطبيق العملي':'قيد المتابعة'))}</span></article>`).join(''):'<div class="portal-empty"><span class="iconbox" data-icon="book-open"></span><h3>لا يوجد تطبيق عملي مسجل</h3><p>عندما يعلّم المدرس على التطبيق العملي سيظهر هنا تلقائيًا.</p></div>';
-  const paymentCards=()=>monthlyPayments.length?monthlyPayments.slice(0,24).map(row=>{const status=row.status==='paid'?'مدفوع بالكامل':row.status==='partial'?'دفع جزئي':'لم يدفع',badge=row.status==='paid'?'good':row.status==='partial'?'warn':'danger';return `<article class="student-record-card"><div><span class="record-eyebrow">${esc(row.academicYear||'-')} · ${esc(row.course||st.grade||'-')}</span><h4>${esc(row.month||'-')}</h4><small>المطلوب ${esc(formatPortalMoney(row.expectedAmount))} · المدفوع ${esc(formatPortalMoney(row.paidAmount))} · المتبقي ${esc(formatPortalMoney(row.remainingAmount))}</small></div><span class="badge ${badge}">${status}</span></article>`;}).join(''):'<div class="portal-empty"><span class="iconbox" data-icon="clipboard"></span><h3>لا توجد دفعات شهرية مسجلة</h3><p>ستظهر هنا كل دفعة شهرية فور تسجيلها من الإدارة.</p></div>';
+  const paymentCards=()=>monthlyPayments.length?monthlyPayments.slice(0,24).map(row=>{const status=paymentLabels[row.status]||'الحالة غير متاحة',badge=row.status==='paid'?'good':['partial','review','unconfigured'].includes(row.status)?'warn':'danger';return `<article class="student-record-card"><div><span class="record-eyebrow">${esc(row.academicYear||'-')} · ${esc(row.course||st.grade||'-')}</span><h4>${esc(row.month||'-')}</h4>${row.status==='review'?'<small>السجل محتاج مراجعة من الإدارة.</small>':`<small>المطلوب ${esc(formatPortalMoney(row.expectedAmount))} · المدفوع ${esc(formatPortalMoney(row.paidAmount))} · المتبقي ${esc(formatPortalMoney(row.remainingAmount))}</small>`}</div><span class="badge ${badge}">${status}</span></article>`;}).join(''):'<div class="portal-empty"><span class="iconbox" data-icon="clipboard"></span><h3>لا توجد دفعات شهرية مسجلة</h3><p>ستظهر هنا كل دفعة شهرية فور تسجيلها من الإدارة.</p></div>';
   const motivationTransactions=Array.isArray(st.motivation?.transactions)?st.motivation.transactions:[];
   const motivationCurrent=monthlyReport?.motivation||null;
   const motivationCards=()=>motivationTransactions.length?motivationTransactions.slice(0,20).map(row=>`<article class="student-record-card motivation-record"><div><span class="record-eyebrow">${esc(row.month||'-')} · ${esc(row.academicYear||'-')}</span><h4>${esc(row.reason||'نقاط تحفيز')}</h4><small>${esc(row.notes||formatPortalDate(row.createdAt)||'')}</small></div><strong class="score-pill ${Number(row.points)>=0?'good':'danger'}">${Number(row.points)>=0?'+':''}${esc(row.points)} نقطة</strong></article>`).join(''):'<div class="portal-empty"><span class="iconbox" data-icon="star"></span><h3>لا توجد نقاط تحفيز بعد</h3><p>ستظهر هنا نقاط الحضور والمشاركة والالتزام عند تسجيلها من المدرس.</p></div>';
@@ -729,24 +802,24 @@ function studentProfileHTML(raw, isParent=false){
   const markup=`<div class="student-app-dashboard" data-student-code="${esc(st.studentCode)}">
     <div class="student-dashboard-layout">
     <nav class="student-tabbar" aria-label="أقسام ملف الطالب">
-      <button class="active" type="button" data-student-tab="overview"><span data-icon="sparkles"></span><span>الرئيسية</span></button>
-      <button type="button" data-student-tab="lectures"><span data-icon="book-open"></span><span>المحاضرات</span></button>
-      <button type="button" data-student-tab="homework"><span data-icon="file-text"></span><span>الواجبات</span></button>
-      <button type="button" data-student-tab="exams"><span data-icon="clipboard"></span><span>الاختبارات</span></button>
-      <button type="button" data-student-tab="grades"><span data-icon="bar-chart"></span><span>الدرجات</span></button>
-      <button type="button" data-student-tab="attendance"><span data-icon="calendar"></span><span>الحضور</span></button>
-      <button type="button" data-student-tab="motivation"><span data-icon="star"></span><span>التحفيز</span></button>
-      <button type="button" data-student-tab="recitation"><span data-icon="book-open"></span><span>العملي</span></button>
-      <button type="button" data-student-tab="payments"><span data-icon="database"></span><span>المدفوعات</span></button>
-      ${isParent||pending?'':'<button type="button" data-student-tab="transfer"><span data-icon="user-check"></span><span>طلب نقل</span></button>'}
-      <button type="button" data-student-tab="notifications"><span data-icon="bell"></span><span>الإشعارات</span></button>
+      <button class="active" type="button" data-student-tab="overview"><span data-icon="student-home"></span><span>الرئيسية</span></button>
+      <button type="button" data-student-tab="lectures"><span data-icon="student-lessons"></span><span>المحاضرات</span></button>
+      <button type="button" data-student-tab="homework"><span data-icon="student-homework"></span><span>الواجبات</span></button>
+      <button type="button" data-student-tab="exams"><span data-icon="student-exam"></span><span>الاختبارات</span></button>
+      <button type="button" data-student-tab="grades"><span data-icon="student-grades"></span><span>الدرجات</span></button>
+      <button type="button" data-student-tab="attendance"><span data-icon="student-attendance"></span><span>الحضور</span></button>
+      <button type="button" data-student-tab="motivation"><span data-icon="student-award"></span><span>التحفيز</span></button>
+      <button type="button" data-student-tab="recitation"><span data-icon="student-practice"></span><span>العملي</span></button>
+      <button type="button" data-student-tab="payments"><span data-icon="student-payments"></span><span>المدفوعات</span></button>
+      ${isParent||pending?'':'<button type="button" data-student-tab="transfer"><span data-icon="student-transfer"></span><span>طلب نقل</span></button>'}
+      <button type="button" data-student-tab="notifications"><span data-icon="student-alerts"></span><span>الإشعارات</span></button>
     </nav>
     <div class="student-dashboard-content">
     ${pending?`<section class="portal-pending-banner" role="status"><span data-icon="alert-circle"></span><div><b>لم يتم قبول الحجز حتى الآن</b><small>تم تسجيل بياناتك ويمكنك فتح بوابة الطالب بنفس الكود. ستتفعّل المحاضرات والواجبات والاختبارات بعد قبول الحجز.</small></div></section>`:''}
     ${pending?'':deadlineAlert}${motivationAlert}
     ${monthlyReport?.concerns?.length?`<section class="portal-action-alert" role="status"><span data-icon="alert-triangle"></span><div><b>نقاط تحتاج متابعة هذا الشهر</b><small>${monthlyReport.concerns.slice(0,2).map(esc).join(' · ')}</small></div></section>`:''}
     <section class="student-app-header">
-      <div class="student-identity"><img class="student-dashboard-logo" src="assets/technominds-logo.webp" width="52" height="52" alt="Techno Minds"><span class="student-avatar">${esc(initials||'ط')}</span><div><span class="kicker"><span data-icon="user-check"></span> ${isParent?'تقرير ولي الأمر':'مرحبًا بك'}</span><h2>${esc(st.name)}</h2><p>${esc(st.grade||'-')} <span>•</span> ${esc(st.group||'-')}${st.scheduleDays?` <span>•</span> ${esc(st.scheduleDays)}`:''}${st.scheduleStartTime?` <span>•</span> ${esc(formatTime12(st.scheduleStartTime))}`:''}</p><code>${esc(st.studentCode)}</code></div></div>
+      <div class="student-identity"><img class="student-dashboard-logo" src="${versionAssetUrl('assets/technominds-logo.webp').href}" width="52" height="52" alt="Techno Minds"><span class="student-avatar">${esc(initials||'ط')}</span><div><span class="kicker"><span data-icon="user-check"></span> ${isParent?'تقرير ولي الأمر':'مرحبًا بك'}</span><h2>${esc(st.name)}</h2><p>${esc(st.grade||'-')} <span>•</span> ${esc(st.group||'-')}${st.scheduleDays?` <span>•</span> ${esc(st.scheduleDays)}`:''}${st.scheduleStartTime?` <span>•</span> ${esc(formatTime12(st.scheduleStartTime))}`:''}</p><code>${esc(st.studentCode)}</code></div></div>
       <details class="student-qr-details"><summary><span data-icon="qr"></span> عرض QR الحضور</summary><div class="real-qr-wrap"><div data-student-qr-content></div><small>رمز الحضور منفصل عن كود فتح البوابة</small></div></details>
     </section>
 <section class="student-kpi-grid"><article class="motivation-kpi"><span data-icon="star"></span><b>${esc(motivationCurrent?.totalPoints??'—')}</b><small>نقاط تحفيز الشهر</small></article><article><span data-icon="calendar"></span><b>${metric(c.attendancePct)}</b><small>نسبة الحضور</small></article><article><span data-icon="star"></span><b>${metric(c.avg)}</b><small>متوسط الدرجات</small></article><article><span data-icon="file-text"></span><b dir="ltr">${c.homeworkCount} / ${c.homeworkRequired}</b><small>الواجبات المسلّمة</small></article><details class="student-secondary-kpis"><summary>عرض باقي المؤشرات</summary><div class="reference-extra-kpis"><article><span data-icon="bar-chart"></span><b>${metric(c.final)}</b><small>المستوى العام</small></article><article><span data-icon="clipboard"></span><b>${grades.filter(row=>row.type==='exam'||row.examId||row.examTitle||row.exam).length}</b><small>نتائج الامتحانات المسجلة</small></article></div><div><span><b>${metric(c.homeworkPct)}</b> نسبة تسليم الواجبات</span><span><b>${metric(c.homeworkGradeAvg)}</b> متوسط درجات الواجبات</span><span><b>${metric(c.recitationPct)}</b> انتظام العملي</span><span><b>${paymentLabel}</b> حالة دفع ${esc(paymentPeriod.month||'')} ${esc(paymentPeriod.academicYear||'')}</span></div></details></section>
@@ -780,7 +853,7 @@ function studentProfileHTML(raw, isParent=false){
     </div>
     </div>
   </div>`;
-  studentPanelFactories.set(String(st.studentCode),{"notifications":()=>`<div class="student-panel-title"><h3>إشعارات حسابك</h3></div><div id="studentAccountInbox"></div>`,"exams":()=>`<div class="student-panel-title"><h3>اختباراتي</h3><a class="small-btn" href="exams.html">فتح صفحة الاختبارات</a></div><div id="examStudentResult"></div>`,"grades":()=>`<div class="student-panel-title"><div><span class="kicker"><span data-icon="bar-chart"></span> سجل موحد</span><h3>درجات الامتحانات والواجبات والعملي</h3></div><span class="badge">${grades.length} نتيجة</span></div><div class="homework-metric-pair"><span><b>${metric(c.homeworkPct)}</b> نسبة تسليم الواجبات</span><span><b>${metric(c.homeworkGradeAvg)}</b> متوسط درجات الواجبات</span></div><div class="student-record-list">${gradeCards()}</div>`,"attendance":()=>`<div class="student-panel-title"><div><span class="kicker"><span data-icon="calendar"></span> المتابعة الشهرية</span><h3>سجل الحضور والغياب</h3><p>كل شهر له عداد مستقل، مع الاحتفاظ بسجل الشهور السابقة.</p></div><label class="attendance-month-filter"><span>الشهر</span><select data-attendance-month-select>${attendanceMonthKeys.map(key=>`<option value="${esc(key)}" ${key===currentAttendanceMonth?'selected':''}>${esc(attendanceMonthLabel(key))}</option>`).join('')}</select></label></div>${attendanceMonthKeys.map(attendanceMonthView).join('')}`,"recitation":()=>`<div class="student-panel-title"><div><span class="kicker"><span data-icon="book-open"></span> التطبيق العملي</span><h3>سجل تطبيق عملي الطالب</h3></div><span class="badge good">${c.recitationCount} مرة</span></div><div class="student-record-list">${recitationCards()}</div>`,"motivation":()=>`<div class="student-panel-title"><div><span class="kicker"><span data-icon="star"></span> التحفيز الشهري</span><h3>نقاط المشاركة والالتزام</h3><p>نقاط الشهر تشمل الحضور والنقاط اليدوية؛ درجات الامتحانات والواجبات تدخل في تقييم المستوى والترتيب.</p></div><span class="badge good">${esc(motivationCurrent?.totalPoints??'—')} نقطة</span></div><div class="student-ranking-card" data-student-ranking data-student-code="${esc(st.studentCode)}"><span class="portal-loading"><b>جارٍ حساب مركزك في ترتيب الشهر…</b></span></div><div class="student-record-list">${motivationCards()}</div>`,"homework":()=>`<div class="student-panel-title"><div><span class="kicker"><span data-icon="file-text"></span> الواجبات</span><h3>واجباتك حسب الحالة</h3></div><span class="badge warn">${assignments.length} واجب</span></div><div class="homework-metric-pair"><span><b>${c.homeworkCount} من ${c.homeworkRequired}</b> تم تسليمها</span><span><b>${metric(c.homeworkGradeAvg)}</b> متوسط الدرجات المصححة</span></div><div class="student-assignment-list">${assignmentCards()}</div><details class="student-homework-history"><summary>سجل المتابعة والدرجات السابق</summary><div class="student-record-list">${homeworkCards()}</div></details>`,"lectures":()=>`<div class="student-panel-title"><div><span class="kicker"><span data-icon="book-open"></span> المحاضرات</span><h3>محاضرات صفك ومجموعتك</h3></div><span class="badge good">${materials.length} محاضرة</span></div><div data-account-lecture-host></div>`,"payments":()=>`<div class="student-panel-title"><div><span class="kicker"><span data-icon="database"></span> السجل المالي</span><h3>تاريخ الدفعات الشهرية</h3></div><span class="badge">${monthlyPayments.length} شهر</span></div><div class="student-record-list">${paymentCards()}</div>`,"transfer":()=>studentTransferPanelHTML(st)});
+  studentPanelFactories.set(String(st.studentCode),{"notifications":()=>`<div class="student-panel-title"><h3>إشعارات حسابك</h3></div><div id="studentAccountInbox"></div>`,"exams":()=>`<div class="student-panel-title"><h3>اختباراتي</h3><a class="small-btn" href="exams.html">فتح صفحة الاختبارات</a></div><div id="examStudentResult"></div>`,"grades":()=>`<div class="student-panel-title"><div><span class="kicker"><span data-icon="bar-chart"></span> سجل موحد</span><h3>درجات الامتحانات والواجبات والعملي</h3></div><span class="badge">${grades.length} نتيجة</span></div><div class="homework-metric-pair"><span class="student-metric-tile"><span data-icon="studentHomework" aria-hidden="true"></span><b>${metric(c.homeworkPct)}</b><small>نسبة تسليم الواجبات</small></span><span class="student-metric-tile"><span data-icon="studentGrades" aria-hidden="true"></span><b>${metric(c.homeworkGradeAvg)}</b><small>متوسط درجات الواجبات</small></span></div><div class="student-record-list">${gradeCards()}</div>`,"attendance":()=>`<div class="student-panel-title"><div><span class="kicker"><span data-icon="calendar"></span> المتابعة الشهرية</span><h3>سجل الحضور والغياب</h3><p>كل شهر له عداد مستقل، مع الاحتفاظ بسجل الشهور السابقة.</p></div><label class="attendance-month-filter"><span>الشهر</span><select data-attendance-month-select>${attendanceMonthKeys.map(key=>`<option value="${esc(key)}" ${key===currentAttendanceMonth?'selected':''}>${esc(attendanceMonthLabel(key))}</option>`).join('')}</select></label></div>${attendanceMonthKeys.map(attendanceMonthView).join('')}`,"recitation":()=>`<div class="student-panel-title"><div><span class="kicker"><span data-icon="book-open"></span> التطبيق العملي</span><h3>سجل تطبيق عملي الطالب</h3></div><span class="badge good">${c.recitationCount} مرة</span></div><div class="student-record-list">${recitationCards()}</div>`,"motivation":()=>`<div class="student-panel-title"><div><span class="kicker"><span data-icon="star"></span> التحفيز الشهري</span><h3>نقاط المشاركة والالتزام</h3><p>نقاط الشهر تشمل الحضور والنقاط اليدوية؛ درجات الامتحانات والواجبات تدخل في تقييم المستوى والترتيب.</p></div><span class="badge good">${esc(motivationCurrent?.totalPoints??'—')} نقطة</span></div><div class="student-ranking-card" data-student-ranking data-student-code="${esc(st.studentCode)}"><span class="portal-loading"><b>جارٍ حساب مركزك في ترتيب الشهر…</b></span></div><div class="student-record-list">${motivationCards()}</div>`,"homework":()=>`<div class="student-panel-title"><div><span class="kicker"><span data-icon="file-text"></span> الواجبات</span><h3>واجباتك حسب الحالة</h3></div><span class="badge warn">${assignments.length} واجب</span></div><div class="homework-metric-pair"><span class="student-metric-tile"><span data-icon="studentHomework" aria-hidden="true"></span><b>${c.homeworkCount} من ${c.homeworkRequired}</b><small>تم تسليمها</small></span><span class="student-metric-tile"><span data-icon="studentGrades" aria-hidden="true"></span><b>${metric(c.homeworkGradeAvg)}</b><small>متوسط الدرجات المصححة</small></span></div><div class="student-assignment-list">${assignmentCards()}</div><details class="student-homework-history"><summary>سجل المتابعة والدرجات السابق</summary><div class="student-record-list">${homeworkCards()}</div></details>`,"lectures":()=>`<div class="student-panel-title"><div><span class="kicker"><span data-icon="book-open"></span> المحاضرات</span><h3>محاضرات صفك ومجموعتك</h3></div><span class="badge good">${materials.length} محاضرة</span></div><div data-account-lecture-host></div>`,"payments":()=>`<div class="student-panel-title"><div><span class="kicker"><span data-icon="database"></span> السجل المالي</span><h3>تاريخ الدفعات الشهرية</h3></div><span class="badge">${monthlyPayments.length} شهر</span></div><div class="student-record-list">${paymentCards()}</div>`,"transfer":()=>studentTransferPanelHTML(st)});
   return markup;
 }
 function bindStudentDashboard(){
@@ -791,12 +864,50 @@ function bindStudentDashboard(){
   const panels=[...dashboard.querySelectorAll('[data-student-panel]')];
   const attendanceMonthSelect=dashboard.querySelector('[data-attendance-month-select]');
   dashboard.querySelector('.student-tabbar')?.setAttribute('role','tablist');
-  buttons.forEach(button=>{const key=button.dataset.studentTab,panel=panels.find(item=>item.dataset.studentPanel===key);button.setAttribute('role','tab');button.setAttribute('aria-selected',String(button.classList.contains('active')));if(panel){panel.id=`student-panel-${key}`;panel.setAttribute('role','tabpanel');button.setAttribute('aria-controls',panel.id);}});
+  buttons.forEach(button=>{const key=button.dataset.studentTab,panel=panels.find(item=>item.dataset.studentPanel===key);button.id=`student-tab-${key}`;button.setAttribute('role','tab');button.setAttribute('aria-selected',String(button.classList.contains('active')));button.tabIndex=button.classList.contains('active')?0:-1;if(panel){panel.id=`student-panel-${key}`;panel.setAttribute('role','tabpanel');panel.setAttribute('aria-labelledby',button.id);panel.setAttribute('tabindex','0');button.setAttribute('aria-controls',panel.id);}});
+  const tabbar=dashboard.querySelector('.student-tabbar');tabbar?.setAttribute('aria-orientation','vertical');
+  tabbar?.addEventListener('keydown',event=>{const button=event.target.closest('[data-student-tab]'),index=buttons.indexOf(button);if(index<0)return;const next=event.key==='Home'?0:event.key==='End'?buttons.length-1:event.key==='ArrowDown'?(index+1)%buttons.length:event.key==='ArrowUp'?(index+buttons.length-1)%buttons.length:-1;if(next<0)return;event.preventDefault();buttons[next].focus({preventScroll:true});buttons[next].click();});
   dashboard.querySelectorAll('[data-continue-lecture],[data-dashboard-lecture]').forEach(link=>link.addEventListener('click',()=>{const lectureId=link.dataset.continueLecture||link.dataset.dashboardLecture||'';try{sessionStorage.setItem('tm-theory-focus',lectureId);}catch(_){}if(link.dataset.dashboardLecture&&lastPortalStudent?.studentCode&&window.MFCloud?.recordLectureProgress)window.MFCloud.recordLectureProgress(lastPortalStudent.studentCode,lectureId,25,'materials').catch(()=>{});}));
   attendanceMonthSelect?.addEventListener('change',()=>dashboard.querySelectorAll('[data-attendance-month-view]').forEach(view=>view.classList.toggle('show',view.dataset.attendanceMonthView===attendanceMonthSelect.value)));
+  // Presentation for the student's sections. Keep the existing panel controls and data.
+  const sectionDesign={
+    homework:['studentHomework','تابع الواجبات المطلوبة وتسليماتك ودرجاتك.'],
+    grades:['studentGrades','راجع نتائجك في الامتحانات والواجبات والتطبيق العملي.'],
+    attendance:['studentAttendance','تابع حضورك وغيابك شهر بشهر.'],
+    exams:['studentExam','الاختبارات المتاحة وسجل محاولاتك في مكان واحد.'],
+    lectures:['studentLessons','تصفح وحدات مسارك وتابع تقدمك في الدراسة.'],
+    notifications:['studentAlerts','آخر التحديثات الخاصة بحسابك.'],
+    motivation:['studentAward','تابع نقاط المشاركة ومركزك في الشهر.'],
+    recitation:['studentPractice','راجع سجل تطبيقاتك العملية.'],
+    payments:['studentPayments','راجع سجل دفعاتك الشهرية.'],
+    transfer:['studentTransfer','تابع طلب النقل أو اختر مجموعة متاحة.']
+  };
+  const decorateStudentPanel=(panel,key)=>{
+    const design=sectionDesign[key],title=panel.querySelector('.student-panel-title');
+    if(!design||!title||title.dataset.sectionDesigned)return;
+    title.dataset.sectionDesigned='true';
+    const content=document.createElement('div');
+    content.className='student-section-heading-copy';
+    const heading=title.querySelector('h3');
+    if(!heading)return;
+    const oldCopy=heading.parentElement;
+    if(oldCopy!==title){
+      while(oldCopy.firstChild)content.append(oldCopy.firstChild);
+      oldCopy.replaceWith(content);
+    }else{title.insertBefore(content,heading);content.append(heading);}
+    if(!content.querySelector('p')){
+      const description=document.createElement('p');
+      description.textContent=design[1];content.append(description);
+    }
+    const icon=document.createElement('span');
+    icon.className='student-section-heading-icon';
+    icon.dataset.icon=design[0];icon.setAttribute('aria-hidden','true');
+    title.prepend(icon);
+  };
   const mountPanel=key=>{
     const panel=panels.find(item=>item.dataset.studentPanel===key),template=panel?.querySelector('template[data-student-lazy]');
     if(!template)return;const factory=studentPanelFactories.get(String(dashboard.dataset.studentCode))?.[template.dataset.studentFactory];if(factory){panel.insertAdjacentHTML("beforeend",factory());}else panel.appendChild(template.content);template.remove();
+    decorateStudentPanel(panel,key);
     hydrateIcons(panel);
     if(key==='homework'){
       bindHomeworkForms();panel.querySelectorAll('.assignment-show-more').forEach(button=>button.addEventListener('click',()=>{const section=button.closest('[data-assignment-section]'),rows=[...section.querySelectorAll('[data-assignment-lazy][hidden]')];rows.slice(0,6).forEach(row=>row.hidden=false);if(rows.length<=6)button.remove();}));
@@ -812,12 +923,12 @@ function bindStudentDashboard(){
   buttons.forEach(btn=>btn.addEventListener('click',async()=>{
     const key=btn.dataset.studentTab;mountPanel(key);
     buttons.forEach(x=>x.classList.toggle('active',x===btn));
-    buttons.forEach(x=>x.setAttribute('aria-selected',String(x===btn)));
+    buttons.forEach(x=>{x.setAttribute('aria-selected',String(x===btn));x.tabIndex=x===btn?0:-1;});
     panels.forEach(x=>x.classList.toggle('show',x.dataset.studentPanel===key));
     const target=panels.find(panel=>panel.dataset.studentPanel===key);
     if(lastPortalStudent&&lastPortalStudent.accessStatus!=='pending')window.TMAccount?.onTab(key,lastPortalStudent);
 
-    if(window.innerWidth<700) target?.scrollIntoView({behavior:'auto',block:'start'});
+    if(window.innerWidth<700&&!window.TMAccount) target?.scrollIntoView({behavior:'auto',block:'start'});
     if(key==='motivation'&&target&&!target.dataset.rankingLoaded&&lastPortalStudent&&window.MFCloud?.getStudentLeaderboardPosition){
       target.dataset.rankingLoaded='loading';const ranking=target.querySelector('[data-student-ranking]');
       try{
@@ -852,25 +963,61 @@ function renderStudentPortal(box,student,options={}){
   const portalForm=options.portalForm||document.getElementById('studentSearchForm');
   const activeTab=options.activeTab||box.querySelector('[data-student-tab].active')?.dataset.studentTab||'overview';
   box.innerHTML=studentProfileHTML(student,false);
-  window.TMAccount?.mountStudent(box,student);
+  window.TMAccount?.mountStudent(box,student,{refresh:options.backgroundRefresh===true});
   document.querySelector('.phase53-student .portal-access-switch')?.removeAttribute('open');
   box.querySelector('[data-retry-monthly-report]')?.addEventListener('click',()=>portalForm?.requestSubmit());
   bindStudentDashboard();
   bindHomeworkForms();
   bindStudentTransferForms(portalForm,student.studentCode);
   hydrateIcons();
-  if(activeTab!=='overview')[...box.querySelectorAll('[data-student-tab]')].find(button=>button.dataset.studentTab===activeTab)?.click();
+  if(options.backgroundRefresh&&window.TMAccount?.restoreStudentRefreshSection)window.TMAccount.restoreStudentRefreshSection(activeTab);
+  else if(activeTab!=='overview')[...box.querySelectorAll('[data-student-tab]')].find(button=>button.dataset.studentTab===activeTab)?.click();
 }
 var portalStudentCache=new Map();
 var lastPortalStudent=null;
 var portalStudentRequests=new Map();
+var studentPortalEpoch=0,studentRefreshRevision=0;
+function invalidateStudentPortalLifecycle(){
+  ++studentPortalEpoch;++studentRefreshRevision;
+  lastPortalStudent=null;portalStudentCache.clear();portalStudentRequests.clear();
+}
+window.invalidateStudentPortalLifecycle=invalidateStudentPortalLifecycle;
+function studentRefreshSnapshot(box){
+  const focused=document.activeElement;
+  const path=[];
+  if(focused&&box.contains(focused)){
+    for(let node=focused;node&&node!==box;node=node.parentElement){
+      if(!node.parentElement)return null;
+      path.unshift([...node.parentElement.children].indexOf(node));
+    }
+  }
+  return {x:window.scrollX,y:window.scrollY,focused:!!path.length,path,tag:focused?.tagName};
+}
+function restoreStudentRefreshSnapshot(box,snapshot){
+  if(!snapshot)return;
+  if(snapshot.focused){
+    const target=snapshot.path.reduce((node,index)=>node?.children[index],box);
+    if(target?.tagName===snapshot.tag)target.focus({preventScroll:true});
+  }
+  window.scrollTo({left:snapshot.x,top:snapshot.y,behavior:'instant'});
+}
+function sameStudentRefreshData(a,b){
+  const serialize=value=>JSON.stringify(value,(key,item)=>key==='portalSessionToken'||key==='portalSessionExpiresAt'?undefined:item);
+  return serialize(a)===serialize(b);
+}
 async function loadStudentForPortal(code,options={}){
+  const epoch=studentPortalEpoch;
+  options={...options,isCurrent:options.isCurrent||(()=>epoch===studentPortalEpoch)};
   const key=normalizeText(code), cached=portalStudentCache.get(key);
   if(options.force!==true&&cached&&Date.now()-cached.time<15000)return cached.student;
-  if(portalStudentRequests.has(key))return portalStudentRequests.get(key);
+  const requestKey=key+':'+(options.scope??studentPortalEpoch);
+  if(portalStudentRequests.has(requestKey))return portalStudentRequests.get(requestKey);
+  const assertCurrent=()=>{if(options.isCurrent&&!options.isCurrent())throw Object.assign(new Error('Student request superseded'),{code:'portal-request-stale'});};
+  assertCurrent();
   const request=(async()=>{
   if(window.MFCloud?.ready && window.MFCloud.getStudentByCode){
-    const student=await window.MFCloud.getStudentByCode(code,{resumeOnly:options.resumeOnly});
+    const student=await window.MFCloud.getStudentByCode(code,{resumeOnly:options.resumeOnly,isCurrent:options.isCurrent,background:options.background});
+    assertCurrent();
     if(student&&(!compatibleMonthlyReport(student.monthlyReport,student.studentCode)||student.monthlyReportError))student.monthlyReportError=true;
     // A partially deployed Firebase backend can still return the old portal
     // payload without the assignments field. Try the secure resources endpoint
@@ -882,6 +1029,7 @@ async function loadStudentForPortal(code,options={}){
         if(resources?.student?.grade)student.grade=resources.student.grade;
       }catch(error){student.assignments=[];student.assignmentLoadError=String(error?.code||error?.message||'assignment-service-unavailable');}
     }
+    assertCurrent();
     if(student)portalStudentCache.set(key,{student,time:Date.now()});
     return student;
   }
@@ -889,8 +1037,8 @@ async function loadStudentForPortal(code,options={}){
     const student=findStudentByCode(code);if(student)portalStudentCache.set(key,{student,time:Date.now()});return student;
   }
   throw new Error('Secure student portal is unavailable');
-  })();portalStudentRequests.set(key,request);
-  try{return await request;}finally{if(portalStudentRequests.get(key)===request)portalStudentRequests.delete(key);}
+  })();portalStudentRequests.set(requestKey,request);
+  try{return await request;}finally{if(portalStudentRequests.get(requestKey)===request)portalStudentRequests.delete(requestKey);}
 }
 async function setupStudent(){
   const form=document.getElementById('studentSearchForm'); if(!form) return;
@@ -904,19 +1052,22 @@ async function setupStudent(){
     const code=toEnglishDigits(input?.value).trim().toUpperCase(); const box=document.getElementById('studentResult'); const button=form.querySelector('[type="submit"]');
     if(button?.disabled)return;
     if(!code) return toast('اكتب كود الطالب أولًا');
+    invalidateStudentPortalLifecycle();const epoch=studentPortalEpoch;
+    const isCurrent=()=>epoch===studentPortalEpoch&&form.isConnected;
     button?.classList.add('is-loading'); if(button)button.disabled=true; form.setAttribute('aria-busy','true');
     box.innerHTML='<div class="portal-loading"><span></span><b>جاري تحميل ملف الطالب...</b><small>لحظات بسيطة</small></div>';
     try{
-      const st=form.dataset.resumeOnly==='true'?await loadStudentForPortal(code,{force:true,resumeOnly:true}):await loadStudentForPortal(code,{force:true});
+      const st=form.dataset.resumeOnly==='true'?await loadStudentForPortal(code,{force:true,resumeOnly:true,isCurrent,scope:epoch}):await loadStudentForPortal(code,{force:true});
       if(!st){box.innerHTML=`<div class="portal-empty portal-empty-large"><span class="iconbox" data-icon="search"></span><h3>الكود غير صحيح</h3><p>راجع الكود المكتوب وحاول مرة أخرى، مع التأكد من الحروف والأرقام.</p><button class="btn ghost" type="button" onclick="document.getElementById('studentQuery')?.focus()">إعادة المحاولة</button></div>`; hydrateIcons(); return;}
       await window.TMPortalEntry?.loadAccount?.();
+      if(!isCurrent())return;
       lastPortalStudent=st;
       portalSessionSet(LAST_STUDENT_CODE_KEY,st.studentCode||code);
       if(quickCode&&history.replaceState)history.replaceState(null,'',location.pathname+location.hash);
       renderStudentPortal(box,st,{portalForm:form});
       document.dispatchEvent(new CustomEvent('technominds:student-loaded',{detail:{student:st,code}}));
       box.scrollIntoView({behavior:'smooth',block:'start'});
-    }catch(err){if(form.dataset.resumeOnly==='true'&&/unauthenticated|permission-denied/.test(String(err?.code||''))){window.MFCloud?.clearPortalSession?.(code,'student');portalSessionRemove(LAST_STUDENT_CODE_KEY);}const raw=String(err?.code||'')+' '+String(err?.message||'');const message=/not-found/i.test(raw)?'الكود غير موجود في بيانات الطلاب. لو سجلت حجزًا جديدًا استخدم نفس الكود، أو راجع الإدارة للتأكد أن الطالب محفوظ ونشط.':/invalid-argument/i.test(raw)?'اكتب كود الطالب كاملًا كما يظهر في لوحة الإدارة.':/internal|unavailable|failed-precondition|function.*unavailable/i.test(raw)?'تعذر الاتصال ببوابة الطالب الآن. حدّث الصفحة وحاول مرة أخرى، وإن استمرت المشكلة تواصل مع الإدارة.':firebaseFriendlyError(err,'تعذر تحميل بيانات الطالب');box.innerHTML=dataErrorHTML(message);hydrateIcons();}
+    }catch(err){if(!isCurrent())return;if(form.dataset.resumeOnly==='true'&&/unauthenticated|permission-denied/.test(String(err?.code||''))){window.MFCloud?.clearPortalSession?.(code,'student');portalSessionRemove(LAST_STUDENT_CODE_KEY);}const raw=String(err?.code||'')+' '+String(err?.message||'');const message=/not-found/i.test(raw)?'الكود غير موجود في بيانات الطلاب. لو سجلت حجزًا جديدًا استخدم نفس الكود، أو راجع الإدارة للتأكد أن الطالب محفوظ ونشط.':/invalid-argument/i.test(raw)?'اكتب كود الطالب كاملًا كما يظهر في لوحة الإدارة.':/internal|unavailable|failed-precondition|function.*unavailable/i.test(raw)?'تعذر الاتصال ببوابة الطالب الآن. حدّث الصفحة وحاول مرة أخرى، وإن استمرت المشكلة تواصل مع الإدارة.':firebaseFriendlyError(err,'تعذر تحميل بيانات الطالب');box.innerHTML=dataErrorHTML(message);hydrateIcons();}
     finally{delete form.dataset.resumeOnly;button?.classList.remove('is-loading'); if(button)button.disabled=false; form.removeAttribute('aria-busy');}
   });
   if(quickCode&&!form.dataset.autoLoaded){form.dataset.autoLoaded='true';setTimeout(()=>form.requestSubmit(),120);}
@@ -924,8 +1075,24 @@ async function setupStudent(){
   if(!window.__studentPortalAutoRefreshBound){let lastRefresh=0;const refresh=async()=>{
     if(document.hidden||!lastPortalStudent||Date.now()-lastRefresh<15000||protectedStudentWorkOpen())return;
     lastRefresh=Date.now();
-    const dashboard=document.querySelector('.student-app-dashboard'),active=dashboard?.querySelector('[data-student-tab].active')?.dataset.studentTab||'overview';
-    try{const refreshed=await loadStudentForPortal(lastPortalStudent.studentCode,{force:true});if(protectedStudentWorkOpen())return;lastPortalStudent=refreshed;const box=document.getElementById('studentResult');if(box)renderStudentPortal(box,refreshed,{portalForm:form,activeTab:active});}
+    const box=document.getElementById('studentResult'),dashboard=box?.querySelector('.student-app-dashboard');
+    const owner=lastPortalStudent,code=String(owner.studentCode),epoch=studentPortalEpoch,revision=++studentRefreshRevision;
+    const isCurrent=()=>epoch===studentPortalEpoch&&revision===studentRefreshRevision&&lastPortalStudent===owner&&
+      String(lastPortalStudent?.studentCode)===code&&box?.isConnected&&dashboard?.isConnected&&
+      document.getElementById('studentResult')===box&&box.querySelector('.student-app-dashboard')===dashboard;
+    if(!isCurrent())return;
+    try{
+      const refreshed=await loadStudentForPortal(code,{force:true,resumeOnly:true,background:true,isCurrent,scope:epoch});
+      if(!isCurrent()||!refreshed||String(refreshed.studentCode)!==code||protectedStudentWorkOpen()||
+        document.querySelector('dialog[open]')||box.contains(document.activeElement)&&document.activeElement?.matches('input,textarea,select,[contenteditable=true]'))return;
+      if(sameStudentRefreshData(owner,refreshed))return;
+      const active=dashboard.querySelector('[data-student-tab].active')?.dataset.studentTab||'overview';
+      const snapshot=studentRefreshSnapshot(box);
+      if(!isCurrent()||protectedStudentWorkOpen())return;
+      lastPortalStudent=refreshed;
+      renderStudentPortal(box,refreshed,{portalForm:form,activeTab:active,backgroundRefresh:true});
+      restoreStudentRefreshSnapshot(box,snapshot);
+    }
     catch(error){console.warn('student-portal-background-refresh',error?.code||error?.message||error);}
   };document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh();});window.addEventListener('focus',refresh);window.__studentPortalAutoRefreshBound=true;}
 }
@@ -1018,7 +1185,7 @@ function parentMonthlyReportHTMLLegacy(report){
   return `<div class="parent-monthly-report-v70" id="parentMonthlyReport">
     <div class="parent-report-toolbar-v70 no-print"><label><span>شهر التقرير</span><select onchange="renderParentMonth(this.value)">${monthOptions}</select></label><div><button class="btn primary" type="button" onclick="printParentReport()">طباعة / PDF</button><button class="btn ghost" type="button" ${renderActionAttrs("copyParentReport",[String((st.studentCode||'')??'')])}>نسخ</button>${st.parentPhone?`<button class="btn whatsapp-report-btn" type="button" ${renderActionAttrs("openParentWhatsApp",[String((st.studentCode||'')??'')],true)}>صورة + واتساب</button>`:''}</div></div>
     <article class="parent-report-sheet-v70 parent-report-sheet-v71">
-      <header class="parent-report-header-v70"><img src="assets/technominds-logo.png" alt="Techno Minds"><div><span>Techno Minds · تقرير ولي الأمر الشهري</span><h2>${esc(st.name||'-')}</h2><strong class="monthly-title-${esc(report.monthlyTitleTone||'neutral')}">${parentReportTitleIcon(title)} ${esc(title)}</strong><p>${esc(reportMonthLabel(report.monthKey))} · ${esc(st.grade||'-')} · ${esc(st.group||'-')}</p></div></header>
+      <header class="parent-report-header-v70"><img src="${versionAssetUrl('assets/technominds-logo.png').href}" alt="Techno Minds"><div><span>Techno Minds · تقرير ولي الأمر الشهري</span><h2>${esc(st.name||'-')}</h2><strong class="monthly-title-${esc(report.monthlyTitleTone||'neutral')}">${parentReportTitleIcon(title)} ${esc(title)}</strong><p>${esc(reportMonthLabel(report.monthKey))} · ${esc(st.grade||'-')} · ${esc(st.group||'-')}</p></div></header>
       <section class="parent-report-status-v71" aria-label="حالة الطالب"><div><small>حالة الطالب</small><b>${esc(report.level||'بيانات غير كافية')} · ${score(report.overallScore)}</b></div><div><small>المستوى الأكاديمي</small><b>${esc(report.academicLevel||'بيانات غير كافية')} · ${score(report.academicScore)}</b></div><div><small>الالتزام والمتابعة</small><b>${esc(report.commitmentLevel||'بيانات غير كافية')} · ${score(report.commitmentScore)}</b></div></section>
       <section class="parent-report-progress-v71"><div><small>التقدم عن الشهر السابق</small><b class="${esc(trend.status||'insufficient')}">${esc(trend.detail)}</b></div><span>كود الطالب الموحّد: <strong>${esc(st.studentCode||'-')}</strong></span></section>
       <section class="parent-report-kpis-v70 parent-report-kpis-v71" aria-label="ملخص مؤشرات الشهر">
@@ -1054,7 +1221,7 @@ function parentMonthlyReportHTML(report){
   return `<div class="parent-monthly-report-v70" id="parentMonthlyReport">
     <div class="parent-report-toolbar-v70 no-print"><label><span>شهر التقرير</span><select onchange="renderParentMonth(this.value)">${monthOptions}</select></label><div><button class="btn primary report-action report-action-primary" type="button" onclick="printParentReport()"><span class="report-action-icon" aria-hidden="true">${icons.printer}</span><span>طباعة / PDF</span></button><button class="btn ghost report-action" type="button" ${renderActionAttrs("downloadParentSummary",[],true)}><span class="report-action-icon" aria-hidden="true">${icons.download}</span><span>تنزيل ملخص الصورة</span></button><button class="btn ghost report-action" type="button" ${renderActionAttrs("copyParentReport",[String((st.studentCode||'')??'')])}><span class="report-action-icon" aria-hidden="true">${icons.copy}</span><span>نسخ</span></button>${st.parentPhone?`<button class="btn whatsapp-report-btn report-action report-action-share" type="button" ${renderActionAttrs("openParentWhatsApp",[String((st.studentCode||'')??'')],true)}><span class="report-action-icon" aria-hidden="true">${icons.send}</span><span>إرسال الصورة على واتساب</span></button>`:''}</div></div>
     <article class="parent-report-sheet-v70 parent-report-sheet-v71 parent-report-sheet-v72 phase53-parent-sheet parent-report-refined">
-      <header class="parent-report-header-v70 parent-report-header-v72"><img src="assets/technominds-logo.webp" width="64" height="64" alt="Techno Minds"><div><span>TECHNO MINDS · تقرير ولي الأمر</span><h2>${esc(st.name||'-')}</h2><p>${esc(reportMonthLabel(report.monthKey))} · ${esc(st.grade||'-')} · ${esc(st.group||'-')}</p></div><div class="parent-report-title-v72"><small>اللقب الشهري</small><strong class="monthly-title-${esc(report.monthlyTitleTone||'neutral')}"><span class="report-title-icon" aria-hidden="true">${icons.star}</span> ${esc(title)}</strong><code>${esc(st.studentCode||'-')}</code></div></header>
+      <header class="parent-report-header-v70 parent-report-header-v72"><img src="${versionAssetUrl('assets/technominds-logo.webp').href}" width="64" height="64" alt="Techno Minds"><div><span>TECHNO MINDS · تقرير ولي الأمر</span><h2>${esc(st.name||'-')}</h2><p>${esc(reportMonthLabel(report.monthKey))} · ${esc(st.grade||'-')} · ${esc(st.group||'-')}</p></div><div class="parent-report-title-v72"><small>اللقب الشهري</small><strong class="monthly-title-${esc(report.monthlyTitleTone||'neutral')}"><span class="report-title-icon" aria-hidden="true">${icons.star}</span> ${esc(title)}</strong><code>${esc(st.studentCode||'-')}</code></div></header>
       <section class="parent-report-overview-v72" aria-label="حالة الطالب"><div class="parent-report-score-v72"><small>المستوى العام</small><b>${score(report.overallScore)}</b><span>${esc(report.level||'بيانات غير كافية')}</span></div><div class="parent-report-overview-copy-v72"><b>ملخص الشهر</b><p>${esc(feedback.summary)}</p><small class="parent-report-trend ${esc(trend.status||'insufficient')}">${esc(trend.status==='insufficient'?trend.detail:trend.short+' · '+trend.detail)}</small><div><span>أكاديميًا <strong>${esc(report.academicLevel||'غير محسوب')} · ${score(report.academicScore)}</strong></span></div></div></section>
       <section class="parent-report-kpis-v70 parent-report-kpis-v71" aria-label="ملخص مؤشرات الشهر">
         <div class="primary"><i class="parent-report-metric-icon" aria-hidden="true">${icons.calendar}</i><b>${score(attendance.percentage)}</b><small>الحضور والانضباط</small><span>${esc(parentReportCount(attendance.present,attendance.required??attendance.total))} حصة</span></div><div><i class="parent-report-metric-icon" aria-hidden="true">${icons.barChart}</i><b>${score(results.average)}</b><small>متوسط الامتحانات</small><span>${esc(results.gradedCount??results.gradedExams??0)} مصحح</span></div><div><i class="parent-report-metric-icon" aria-hidden="true">${icons.clipboard}</i><b>${score(homework.averageGrade)}</b><small>درجات الواجب</small><span>تسليم الواجبات: ${esc(parentReportCount(homework.submitted,homework.required))}</span></div><div><i class="parent-report-metric-icon" aria-hidden="true">${icons.userCheck}</i><b>${score(report.commitmentScore)}</b><small>الالتزام</small><span>${esc(report.commitmentLevel||'غير محسوب')}</span></div>
@@ -1204,7 +1371,7 @@ window.parentReportWhatsAppIntro=parentReportWhatsAppIntro;
 let parentReportLogoPromise=null;
 function loadParentReportLogo(){
   if(parentReportLogoPromise)return parentReportLogoPromise;
-  parentReportLogoPromise=new Promise(resolve=>{const image=new Image();image.onload=()=>resolve(image);image.onerror=()=>resolve(null);image.src=new URL('assets/technominds-logo.png',location.href).href;});
+  parentReportLogoPromise=new Promise(resolve=>{const image=new Image();image.onload=()=>resolve(image);image.onerror=()=>resolve(null);image.src=versionAssetUrl('assets/technominds-logo.png').href;});
   return parentReportLogoPromise;
 }
 
@@ -1387,6 +1554,7 @@ function cleanupHomeworkDrafts(){
 }
 function saveHomeworkDraft(form){
   if(!form||form.dataset.submitted==='true')return;
+  if(form.dataset.assignmentType==='file'){form.dataset.draftDirty=form.querySelector('input[type=file]')?.files?.length?'true':'false';return;}
   const values=homeworkDraftValues(form),snapshot=JSON.stringify(values),changed=snapshot!==String(form.dataset.initialSnapshot||'{}');
   form.dataset.draftDirty=changed?'true':'false';
   if(!changed)return;
@@ -1394,11 +1562,31 @@ function saveHomeworkDraft(form){
   const state=form.querySelector('.assignment-form-state');if(state&&!form.dataset.submitting)state.textContent='تم حفظ المسودة لمدة 7 أيام على هذا الجهاز';
 }
 function restoreHomeworkDraft(form){
+  if(form?.dataset.assignmentType==='file'){form.dataset.initialSnapshot='{}';return false;}
   let draft=null;try{draft=JSON.parse(localStorage.getItem(homeworkDraftKey(form))||'null');}catch(_){ }
   form.dataset.initialSnapshot=JSON.stringify(homeworkDraftValues(form));
   if(!draft?.values||Date.now()-Number(draft.updatedAt||0)>HOMEWORK_DRAFT_TTL_MS){try{localStorage.removeItem(homeworkDraftKey(form));}catch(_){ }return false;}
   Object.entries(draft.values).forEach(([name,value])=>{const controls=[...form.querySelectorAll(`[name="${CSS.escape(name)}"]`)];controls.forEach(control=>{if(control.type==='radio'||control.type==='checkbox')control.checked=String(control.value)===String(value);else control.value=String(value);});});
   form.dataset.draftDirty='true';const state=form.querySelector('.assignment-form-state');if(state)state.textContent='تم استعادة مسودة محفوظة — راجعها ثم سلّم';return true;
+}
+
+// Both the staff review panel and the student's own result use the same
+// authorization check. Never persist a download URL in the page or a draft.
+if(!window.__tmAssignmentFileOpenBound){
+  document.addEventListener('click',async event=>{
+    const button=event.target.closest('[data-open-assignment-file]');
+    if(!button||button.disabled)return;
+    event.preventDefault();button.disabled=true;
+    const tab=window.open('about:blank','_blank');if(tab)tab.opener=null;
+    try{
+      if(!tab)throw new Error('اسمح بفتح نافذة الملف ثم أعد المحاولة.');
+      const result=await window.MFCloud.getAssignmentHomeworkFile(button.dataset.openAssignmentFile,button.dataset.studentCode||'');
+      const url=new URL(result.url);if(url.protocol!=='https:'&&!(window.TM_LOCAL_PREVIEW===true&&url.hostname==='127.0.0.1'&&String(url.port)===String(window.TM_LOCAL_EMULATORS?.storage)))throw new Error('رابط الملف غير صالح.');
+      tab.location.replace(url.href);
+    }catch(error){tab?.close();toast(firebaseFriendlyError(error,'تعذر فتح ملف الإجابة.'));}
+    finally{button.disabled=false;}
+  });
+  window.__tmAssignmentFileOpenBound=true;
 }
 function clearHomeworkDraft(form,submitted=false){try{localStorage.removeItem(homeworkDraftKey(form));}catch(_){ }if(form){form.dataset.draftDirty='false';form.dataset.submitted=submitted?'true':'false';}}
 function setupHomeworkStepper(form){
@@ -1409,8 +1597,13 @@ function setupHomeworkStepper(form){
   list.insertAdjacentHTML('beforebegin',`<div class="homework-stepper"><div class="homework-stepper-head"><b data-homework-step-label>السؤال 1 من ${cards.length}</b><small data-homework-answered aria-live="polite">0 مجاب</small></div><div class="progress"><span data-homework-progress style="width:0%"></span></div><div class="homework-stepper-actions"><small class="homework-draft-privacy">المسودة تبقى 7 أيام. امسحها لو الجهاز مشترك.</small><button type="button" data-homework-clear-draft>مسح المسودة</button></div></div>`);
   list.insertAdjacentHTML('afterend','<nav class="homework-step-navigation" aria-label="التنقل بين أسئلة الواجب"><button type="button" data-homework-prev>السابق</button><button type="button" data-homework-next>التالي</button></nav>');
   const label=form.querySelector('[data-homework-step-label]'),answeredLabel=form.querySelector('[data-homework-answered]'),progress=form.querySelector('[data-homework-progress]'),previous=form.querySelector('[data-homework-prev]'),next=form.querySelector('[data-homework-next]'),clear=form.querySelector('[data-homework-clear-draft]');
+  const questionNav=document.createElement('nav');questionNav.className='homework-question-map';questionNav.setAttribute('aria-label','الانتقال بين الأسئلة');
+  const questionButtons=cards.map((_,index)=>{const button=document.createElement('button');button.type='button';button.textContent=String(index+1);button.setAttribute('aria-label','السؤال '+(index+1));button.addEventListener('click',()=>goTo(index));questionNav.append(button);return button;});
+  list.before(questionNav);
   let current=Math.max(0,cards.findIndex(card=>!homeworkQuestionAnswered(card)));if(current<0)current=0;
-  const update=()=>{const answered=cards.filter(homeworkQuestionAnswered).length;label.textContent=`السؤال ${current+1} من ${cards.length}`;answeredLabel.textContent=`${answered} مجاب من ${cards.length}`;progress.style.width=`${Math.round(answered/cards.length*100)}%`;previous.disabled=current===0;next.disabled=current===cards.length-1;};
+  const update=()=>{const answered=cards.filter(homeworkQuestionAnswered).length;label.textContent=`السؤال ${current+1} من ${cards.length}`;answeredLabel.textContent=`${answered} مجاب من ${cards.length}`;progress.style.width=`${Math.round(answered/cards.length*100)}%`;previous.disabled=current===0;next.disabled=current===cards.length-1;
+    questionButtons.forEach((button,index)=>{button.dataset.answered=String(homeworkQuestionAnswered(cards[index]));button.setAttribute('aria-current',index===current?'step':'false');button.setAttribute('aria-label','السؤال '+(index+1)+(homeworkQuestionAnswered(cards[index])?'، تمت الإجابة':'، لم تتم الإجابة'));});
+  };
   const goTo=(index,focus=true)=>{current=Math.min(Math.max(Number(index)||0,0),cards.length-1);cards.forEach((card,cardIndex)=>card.classList.toggle('homework-step-hidden',cardIndex!==current));update();if(focus)requestAnimationFrame(()=>{const card=cards[current],reducedMotion=window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;card.scrollIntoView({behavior:reducedMotion?'auto':'smooth',block:'center'});card.querySelector('input:not([disabled]),textarea:not([disabled]),select:not([disabled])')?.focus({preventScroll:true});});};
   previous.addEventListener('click',()=>goTo(current-1));next.addEventListener('click',()=>goTo(current+1));
   clear.addEventListener('click',()=>{if(!confirm('مسح كل إجابات المسودة من هذا الجهاز؟'))return;form.reset();form.querySelectorAll('textarea').forEach(area=>area.__tmCodeRefresh?.());clearHomeworkDraft(form);form.dataset.initialSnapshot=JSON.stringify(homeworkDraftValues(form));goTo(0,false);const state=form.querySelector('.assignment-form-state');if(state)state.textContent='تم مسح المسودة من الجهاز';toast('تم مسح مسودة الواجب');});
@@ -1429,7 +1622,7 @@ function refreshHomeworkSummary(student){
   if(student.gradingPolicy)delete student.gradingPolicy.overallPercentage;
 }
 function enhanceAssessmentCode(root){
-  if(!root?.querySelector('textarea[data-assessment-code-editor]'))return;
+  if(!root?.querySelector('textarea[data-assessment-code-editor],[data-assessment-code-prompt]'))return;
   loadLazyScript('assessment-code-editor','assets/assessment-code-editor.js?rev=20261105b',()=>!!window.TMAssessmentEditor).then(()=>{if(root.isConnected)window.TMAssessmentEditor.enhance(root);}).catch(()=>{/* The original textarea stays usable if the optional editor fails to load. */});
 }
 function bindHomeworkForms(){
@@ -1438,40 +1631,54 @@ function bindHomeworkForms(){
   document.querySelectorAll('.assignment-answer-form').forEach(form=>{
     if(form.dataset.draftBound!=='true'){
       form.dataset.draftBound='true';restoreHomeworkDraft(form);setupHomeworkStepper(form);
+      if(form.dataset.assignmentType==='file'){
+        const cancel=form.querySelector('[data-cancel-file-upload]');
+        cancel?.addEventListener('click',()=>form.__fileUploadState?.controller?.abort());
+        form.__fileUploadState={onStage:stage=>{if(cancel)cancel.hidden=stage!=='uploading';const label=form.querySelector('input[type=file]')?.closest('label');if(label&&['preparing','uploading','finalizing'].includes(stage))label.inert=true;}};
+        form.querySelector('input[type=file]')?.addEventListener('change',()=>{const uploadState=form.__fileUploadState;uploadState.fileSelectionChanged=true;uploadState.selectionVersion=(uploadState.selectionVersion||0)+1;});
+      }
       let draftTimer=null;const scheduleDraft=()=>{clearTimeout(draftTimer);draftTimer=setTimeout(saveHomeworkDraft,250,form);};
       form.addEventListener('input',scheduleDraft);form.addEventListener('change',scheduleDraft);
     }
     const card=form.closest('.student-assignment-card');
-    if(card&&form.querySelector('textarea[data-assessment-code-editor]')){
+    if(card&&form.querySelector('textarea[data-assessment-code-editor],[data-assessment-code-prompt]')){
       if(card.dataset.codeEditorBound!=='true'){card.dataset.codeEditorBound='true';card.addEventListener('toggle',()=>{if(card.open)enhanceAssessmentCode(card);});}
       if(card.open)enhanceAssessmentCode(card);
     }
     form.onsubmit=async event=>{
-      event.preventDefault();saveHomeworkDraft(form);
+      event.preventDefault();if(form.dataset.submitting==='true')return;saveHomeworkDraft(form);
       const button=form.querySelector('button[type=submit]'),state=form.querySelector('.assignment-form-state'),type=form.dataset.assignmentType,payload={studentCode:form.dataset.studentCode,assignmentId:form.dataset.assignmentId,type},data=new FormData(form);
-      if(type==='multi'){
+      if(type==='file'){
+        const file=form.querySelector('input[type=file]')?.files?.[0];
+        if(!file||file.size>10*1024*1024||!['application/pdf','image/jpeg','image/png','image/webp'].includes(file.type))return toast('اختار ملف PDF أو صورة مدعومة حتى 10MB');
+        payload.file=file;
+      }else if(type==='multi'){
         const firstMissing=firstMissingHomeworkQuestion(form);
         if(firstMissing>=0){form.__homeworkStepper?.goTo(firstMissing);return toast(`أجب عن السؤال ${firstMissing+1} قبل تسليم الواجب`);}
         payload.answers={};
-        [...form.querySelectorAll('[name^="q"]')].forEach(input=>{const index=input.name.slice(1);if(input.type==='radio'){if(input.checked)payload.answers[index]=input.value;}else payload.answers[index]=input.value.trim();});
+        [...form.querySelectorAll('[name^="q"]')].forEach(input=>{const index=input.name.slice(1);if(input.type==='radio'){if(input.checked)payload.answers[index]=input.value;}else payload.answers[index]=input.matches('[data-assessment-code-editor]')?input.value:input.value.trim();});
       }else if(type==='mcq'||type==='truefalse'){
         const selected=data.get('selectedOption');if(selected===null)return toast('اختر إجابة الواجب أولًا');payload.selectedOption=Number(selected);
       }else{
-        payload.answer=String(data.get('answer')||'').trim();if(!payload.answer)return toast('اكتب إجابة الواجب أولًا');
+        payload.answer=type==='code'?String(data.get('answer')||''):String(data.get('answer')||'').trim();if(!payload.answer.trim())return toast('اكتب إجابة الواجب أولًا');
       }
       form.dataset.submitting='true';button?.classList.add('is-loading');if(button)button.disabled=true;if(state)state.textContent='جارٍ التسليم…';
       try{
-        if(!window.MFCloud?.submitAssignmentAnswer)throw new Error('Assignment answer service unavailable');
-        const result=await window.MFCloud.submitAssignmentAnswer(payload),message='تم تسليم الواجب بنجاح';
-        clearHomeworkDraft(form,true);form.querySelectorAll('input,textarea,select,button').forEach(control=>control.disabled=true);form.replaceWith(Object.assign(document.createElement('div'),{className:'assignment-form-state success assignment-locked',textContent:message}));
+        if(type==='file'&&!window.MFCloud?.submitAssignmentFile||type!=='file'&&!window.MFCloud?.submitAssignmentAnswer)throw new Error('Assignment answer service unavailable');
+        const result=type==='file'?await window.MFCloud.submitAssignmentFile(payload.file,payload.studentCode,payload.assignmentId,form.__fileUploadState):await window.MFCloud.submitAssignmentAnswer(payload),message='تم تسليم الواجب بنجاح';
+        const displayMessage=result.previousSubmission?'الملف السابق اتسلم بالفعل، والملف البديل لم يُرسل.':message;
+        clearHomeworkDraft(form,true);form.querySelectorAll('input,textarea,select,button').forEach(control=>control.disabled=true);form.replaceWith(Object.assign(document.createElement('div'),{className:'assignment-form-state success assignment-locked',textContent:displayMessage}));
         if(lastPortalStudent&&String(lastPortalStudent.studentCode)===String(payload.studentCode)){
           const submission={assignmentId:payload.assignmentId,studentCode:payload.studentCode,submittedAt:new Date().toISOString(),status:result.needsManualReview?'قيد التصحيح':'تم التصحيح',score:result.score,maxScore:result.maxScore,attemptNumber:result.attemptNumber||1,...(result.submission||{})};
           lastPortalStudent.homeworks=[...(lastPortalStudent.homeworks||[]),submission];const assignment=(lastPortalStudent.assignments||[]).find(row=>String(row.id)===String(payload.assignmentId));if(assignment)assignment.extraAttemptAvailable=false;
           refreshHomeworkSummary(lastPortalStudent);portalStudentCache.set(normalizeText(payload.studentCode),{student:lastPortalStudent,time:Date.now()});const box=document.getElementById('studentResult');if(box)renderStudentPortal(box,lastPortalStudent,{activeTab:'homework'});
         }
-        toast(message);
+        toast(displayMessage);
       }catch(error){
-        form.dataset.submitting='false';const message=firebaseFriendlyError(error,'تعذر تسليم الواجب. إجابتك محفوظة ويمكنك المحاولة مرة أخرى.');if(state)state.textContent=message;toast(message);button?.classList.remove('is-loading');if(button)button.disabled=false;
+        form.dataset.submitting='false';
+        delete form.dataset.tmSubmitLockedUntil;
+        if(type==='file'){const label=form.querySelector('input[type=file]')?.closest('label');if(label)label.inert=false;}
+        const message=error?.code==='storage/canceled'?'تم إلغاء الرفع. تقدر تحاول تاني.':firebaseFriendlyError(error,'تعذر تسليم الواجب. إجابتك محفوظة ويمكنك المحاولة مرة أخرى.');if(state)state.textContent=message;toast(message);button?.classList.remove('is-loading');if(button)button.disabled=false;
       }
     };
   });
@@ -1555,6 +1762,12 @@ function renderBookingSuccess(b){
 }
 window.copyBookingCode=function(code){navigator.clipboard?.writeText(code); toast('تم نسخ الكود');};
 function publicTrackArtwork(icon){
+  const photos={code:'programming',brain:'ai',cpu:'robotics',settings:'electronics'};
+  if(photos[icon]){
+    const asset='assets/track-photos/'+photos[icon]+'.webp';
+    const url=typeof versionAssetUrl==='function'?versionAssetUrl(asset).href:asset;
+    return '<img class="tm-track-photo" src="'+url+'" width="960" height="640" alt="" loading="lazy" decoding="async" fetchpriority="low">';
+  }
   if(icon==='code')return '<span class="tm-code"><span class="tm-code-dots"><i></i><i></i><i></i></span><span class="tm-code-line"></span><span class="tm-code-line"></span><span class="tm-code-line"></span><span class="tm-code-line"></span><span class="tm-code-line"></span></span>';
   const kind=icon==='cpu'?'tm-board':icon==='settings'?'tm-pcb':'tm-orb';
   return '<span class="'+kind+'"><span data-icon="'+(window.TMAccountDomain.ICONS.includes(icon)?icon:'book-open')+'"></span></span>';
@@ -1604,15 +1817,17 @@ async function renderPublicLeaderboard(force=false){
     const name=String(x.name||'طالب متميز').trim();
     const score=Math.max(0,Math.min(100,Number(x.score)||0));
     const points=Number(x.motivationPoints??x.totalPoints);
+    const placeLabel=['المركز الأول','المركز الثاني','المركز الثالث'][i]||`المركز ${i+1}`;
+    const medalIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3h8l-2 6h-4L8 3Z"/><circle cx="12" cy="15" r="6"/><path d="m12 12 1 2 2 .4-1.5 1.5.3 2.1-1.8-1-1.8 1 .3-2.1L9 14.4l2-.4 1-2Z"/></svg>';
     return `<article class="leaderboard-row rank-${i+1}">
-      <span class="leaderboard-rank" aria-label="المركز ${i+1}">${i+1}</span>
+      <div class="leaderboard-card-top"><span class="leaderboard-place">${medalIcon}${placeLabel}</span><span class="leaderboard-rank" aria-label="المركز ${i+1}">${i+1}</span></div>
       <div class="leaderboard-student-info">
         <div class="leaderboard-name-line"><span class="leaderboard-avatar" aria-hidden="true">${esc(name.charAt(0)||'★')}</span><div><small class="leaderboard-name-label">اسم الطالب</small><h3>${esc(name)}</h3></div></div>
         <span class="leaderboard-grade">${esc(x.grade||'المسار غير محدد')} · ${esc(x.level||'المستوى')}</span>
-        <details class="leaderboard-score-details"><summary>تفاصيل التقدم</summary><div class="leaderboard-metrics"><span>الحضور <b>${esc(x.attendancePct||0)}%</b></span><span>درجات الامتحانات <b>${x.gradePct==null?'—':`${esc(x.gradePct)}%`}</b></span><span>التطبيق العملي <b>${esc(x.recitationPct||0)}%</b></span><span>تسليم الواجب <b>${x.homeworkPct==null?'—':`${esc(x.homeworkPct)}%`}</b></span><span>درجات الواجب <b>${x.homeworkGradePct==null?'—':`${esc(x.homeworkGradePct)}%`}</b></span><span>بونص التحفيز <b>${Number(x.motivationBonus||0)>=0?'+':''}${esc(x.motivationBonus||0)}</b></span></div>
-        <div class="motivation-achievements">${(x.achievements||[]).slice(0,2).map(item=>`<span class="badge good">${esc(item)}</span>`).join('')}${x.scoreDelta!==null&&x.scoreDelta!==undefined?`<span class="badge ${Number(x.scoreDelta)>=0?'good':'danger'}">${Number(x.scoreDelta)>=0?'تحسن +':'تغير '}${esc(x.scoreDelta)}</span>`:''}</div></details><div class="progress" aria-label="المجموع ${score}%"><span style="width:${score}%"></span></div>
       </div>
-      <div class="leaderboard-score"><small>${Number.isFinite(points)?'نقطة تحفيز':'المجموع'}</small><b>${Number.isFinite(points)?esc(points):score+'%'}</b><span>${esc(x.periodMonth||'')}</span></div>
+      <div class="leaderboard-score"><small>مؤشر التقدم</small><b>${score}%</b><div class="progress" aria-label="المجموع ${score}%"><span style="width:${score}%"></span></div><span>${Number.isFinite(points)&&points!==0?`${esc(points)} نقطة تحفيز · `:''}${esc(x.periodMonth||'')}</span></div>
+      <details class="leaderboard-score-details"><summary>تفاصيل التقدم</summary><div class="leaderboard-metrics"><span>الحضور <b>${esc(x.attendancePct||0)}%</b></span><span>درجات الامتحانات <b>${x.gradePct==null?'—':`${esc(x.gradePct)}%`}</b></span><span>التطبيق العملي <b>${esc(x.recitationPct||0)}%</b></span><span>تسليم الواجب <b>${x.homeworkPct==null?'—':`${esc(x.homeworkPct)}%`}</b></span><span>درجات الواجب <b>${x.homeworkGradePct==null?'—':`${esc(x.homeworkGradePct)}%`}</b></span><span>بونص التحفيز <b>${Number(x.motivationBonus||0)>=0?'+':''}${esc(x.motivationBonus||0)}</b></span></div>
+        <div class="motivation-achievements">${(x.achievements||[]).slice(0,2).map(item=>`<span class="badge good">${esc(item)}</span>`).join('')}${x.scoreDelta!==null&&x.scoreDelta!==undefined?`<span class="badge ${Number(x.scoreDelta)>=0?'good':'danger'}">${Number(x.scoreDelta)>=0?'تحسن +':'تغير '}${esc(x.scoreDelta)}</span>`:''}</div></details>
     </article>`;
   }).join(''):`<div class="empty-state compact-empty-v29"><span class="iconbox" data-icon="star"></span><h3>لا يوجد نشاط مسجل لصف ${esc(selectedGrade)}</h3><p>لم يتم العثور على نشاط في الشهر الحالي أو الشهر السابق. سيظهر الترتيب تلقائيًا بعد تسجيل حضور أو درجة أو واجب أو تطبيق عملي.</p></div>`;
   hydrateIcons();
@@ -1703,15 +1918,17 @@ var currentStudentResources=null;
 function lessonQuestionBanks(lecture){
   const banks=(currentStudentResources?.questions||[]).filter(bank=>bank.sourceCollection==='question_banks'&&bank.lectureSource==='materials'&&String(bank.lectureId)===String(lecture.id));
   if(!banks.length)return '';
-  return `<section class="lesson-question-banks" aria-label="بنك أسئلة المحاضرة"><h4>بنك الأسئلة</h4><ul>${banks.map(bank=>`<li><strong>${esc(bank.title)}</strong>${bank.filePath?`<button class="btn ghost" type="button" data-question-bank-file="${esc(bank.id)}" data-question-bank-collection="question_banks">فتح PDF — ${esc(bank.fileName||bank.title)}</button>`:''}${bank.content?`<details><summary>عرض الأسئلة المكتوبة</summary><div class="written-box">${esc(bank.content)}</div></details>`:''}</li>`).join('')}</ul></section>`;
+  return `<section class="lesson-question-banks" aria-label="بنك أسئلة المحاضرة"><h4>بنك الأسئلة</h4><ul>${banks.map(bank=>`<li><strong>${esc(bank.title)}</strong>${bank.filePath?`<button class="btn ghost" type="button" data-question-bank-file="${esc(bank.id)}" data-question-bank-collection="question_banks">فتح PDF — ${esc(bank.fileName||bank.title)}</button>`:''}${bank.content?`<details><summary>عرض الأسئلة المكتوبة</summary><div class="written-box" dir="auto">${window.tmQuestionBankWrittenHtml(bank.content)}</div></details>`:''}</li>`).join('')}</ul></section>`;
 }
 function resourceCard(x,kind){
   const meta=[x.unit,x.lecture].filter(Boolean),legacyClassLink=x.resourceType==='class-link'||x.materialType==='class-link',driveUrl=googleDriveUrl(x.linkUrl||(legacyClassLink?x.fileUrl:'')||''),fileUrl=attachmentUrl(x.fileUrl&&x.fileUrl!==driveUrl?x.fileUrl:''),isImage=Boolean(fileUrl)&&((x.fileType||x.type||'').includes('image')||/\.(png|jpe?g|webp|gif)$/i.test(fileUrl));
-  const preview=isImage?`<img class="attach-preview" src="${esc(fileUrl)}" alt="${esc(x.title||'ملف المحاضرة')}">`:'';
-  const isQuestionBank=kind==='question'&&(x.questionBank===true||x.sourceCollection==='question_banks'),isTheory=kind==='material'&&(x.lectureCategory==='theory'||legacyClassLink),progress=Math.max(0,Math.min(100,Number(x.progress||0))),assignment=(currentStudentResources?.assignments||[]).find(row=>String(row.id)===String(x.linkedAssignmentId||'')),exam=(currentStudentResources?.exams||[]).find(row=>String(row.id)===String(x.linkedExamId||''));
+  const isQuestionBank=kind==='question'&&(x.questionBank===true||['question_banks','bank_questions'].includes(x.sourceCollection)),isTheory=kind==='material'&&(x.lectureCategory==='theory'||legacyClassLink),progress=Math.max(0,Math.min(100,Number(x.progress||0))),assignment=(currentStudentResources?.assignments||[]).find(row=>String(row.id)===String(x.linkedAssignmentId||'')),exam=(currentStudentResources?.exams||[]).find(row=>String(row.id)===String(x.linkedExamId||''));
+  const isLecture=kind==='material'&&(['theory','practical'].includes(x.lectureCategory)||['class-link','theory-lecture','practical-lecture'].includes(x.resourceType)||['theory','practical'].includes(x.materialType));
+  const preview=isImage&&!(isLecture&&x.filePath)?`<img class="attach-preview" src="${esc(fileUrl)}" alt="${esc(x.title||'ملف المحاضرة')}">`:'';
   const lectureKind=kind==='material'?(isTheory?'نظري':x.lectureCategory==='practical'?'عملي':'محاضرة'):'';
-  const actions=[isQuestionBank&&x.filePath?`<button class="btn primary" type="button" data-question-bank-file="${esc(x.id)}" data-question-bank-collection="${esc(x.sourceCollection||'question_banks')}"><span data-icon="external-link"></span> فتح ملف بنك الأسئلة PDF</button>`:fileUrl&&!isImage?`<a class="btn ghost" data-theory-open="${esc(x.id)}" target="_blank" rel="noopener noreferrer" href="${esc(fileUrl)}"><span data-icon="external-link"></span> ${isQuestionBank?'فتح ملف بنك الأسئلة PDF':'فتح ملف الشرح'}</a>`:'',driveUrl?`<a class="btn primary class-link-button" data-theory-open="${esc(x.id)}" target="_blank" rel="noopener noreferrer" href="${esc(driveUrl)}"><span data-icon="external-link"></span> فتح رابط Google Drive</a>`:'',assignment?`<a class="btn ghost" data-student-destination="homework" href="student.html"><span data-icon="file-text"></span> حل ${esc(assignment.title||'الواجب')}</a>`:'',exam?`<a class="btn ghost" data-student-destination="exam" href="exams.html"><span data-icon="clipboard"></span> ${esc(exam.title||'الاختبار')}</a>`:'',isTheory?`<button class="btn ${progress>=100?'ghost':'primary'}" type="button" data-theory-complete="${esc(x.id)}" ${progress>=100?'disabled':''}><span data-icon="user-check"></span> ${progress>=100?'تم إكمال المحاضرة':'تحديد كمكتملة'}</button>`:''].filter(Boolean).join('');
-  const bankContent=isQuestionBank&&x.content?`<details class="resource-answer question-bank-written"><summary>عرض الأسئلة المكتوبة</summary><div class="written-box">${esc(x.content)}</div></details>`:'';
+  const summaryAction=isLecture&&x.hasSummaryImage?`<button class="btn ghost" type="button" data-summary-collection="materials" data-summary-id="${esc(x.id)}" data-student-code="${esc(currentStudentResources?.student?.studentCode||'')}"><span data-icon="image"></span> ملخص المحاضرة</button>`:'';
+  const actions=[summaryAction,isLecture&&x.filePath?`<button class="btn ghost" type="button" data-lecture-resource-file="${esc(x.id)}"><span data-icon="external-link"></span> ${/pdf/i.test(x.fileType||'')||/\.pdf$/i.test(x.fileName||'')?'فتح PDF':'فتح ملف المحاضرة'}</button>`:'',isQuestionBank&&x.filePath?`<button class="btn primary" type="button" data-question-bank-file="${esc(x.id)}" data-question-bank-collection="${esc(x.sourceCollection||'question_banks')}"><span data-icon="external-link"></span> فتح ملف بنك الأسئلة PDF</button>`:fileUrl&&(!isImage||isLecture)&&!(isLecture&&x.filePath)?`<a class="btn ghost" data-theory-open="${esc(x.id)}" target="_blank" rel="noopener noreferrer" href="${esc(fileUrl)}"><span data-icon="external-link"></span> ${isQuestionBank?'فتح ملف بنك الأسئلة PDF':'فتح ملف الشرح'}</a>`:'',driveUrl?`<a class="btn primary class-link-button" data-theory-open="${esc(x.id)}" target="_blank" rel="noopener noreferrer" href="${esc(driveUrl)}"><span data-icon="external-link"></span> فتح رابط Google Drive</a>`:'',assignment?`<a class="btn ghost" data-student-destination="homework" href="student.html"><span data-icon="file-text"></span> حل ${esc(assignment.title||'الواجب')}</a>`:'',exam?`<a class="btn ghost" data-student-destination="exam" href="exams.html"><span data-icon="clipboard"></span> ${esc(exam.title||'الاختبار')}</a>`:'',isLecture?`<button class="btn ${progress>=100?'ghost':'primary'}" type="button" data-theory-complete="${esc(x.id)}" ${progress>=100?'disabled':''}><span data-icon="user-check"></span> ${progress>=100?'تم إكمال المحاضرة':'تحديد كمكتملة'}</button>`:''].filter(Boolean).join('');
+  const bankContent=isQuestionBank&&x.content?`<details class="resource-answer question-bank-written"><summary>عرض الأسئلة المكتوبة</summary><div class="written-box" dir="auto">${window.tmQuestionBankWrittenHtml(x.content)}</div></details>`:'';
   return `<article class="card resource-card student-track-resource ${driveUrl?'class-link-card':''} ${isTheory?'theory-learning-card':''} ${isQuestionBank?'question-bank-card':''}" data-resource-id="${esc(x.id||'')}"><div class="resource-top">${isTheory?`<span class="lecture-order-chip">${Number(x.lectureNumber||x.order||0)||'—'}</span>`:`<span class="iconbox" data-icon="${kind==='question'?'help-circle':'book-open'}"></span>`}<div class="resource-meta-badges">${lectureKind?`<span class="badge lecture-kind-badge">${lectureKind}</span>`:''}${isQuestionBank?'<span class="badge good">بنك أسئلة</span>':''}<span class="badge">${esc(x.grade||'كل المسارات')}</span>${meta.map(value=>`<span class="badge soft">${esc(value)}</span>`).join('')}${driveUrl?'<span class="badge good">رابط Drive</span>':''}${isTheory?`<span class="badge ${progress>=100?'good':progress>0?'warn':''}">${progress>=100?'مكتملة':progress>0?'قيد الدراسة':'جديدة'}</span>`:''}</div></div><h3>${esc(x.title||'بدون عنوان')}</h3><p>${esc(x.desc||(!isQuestionBank?x.content:'')||(driveUrl?'رابط المحاضرة متاح على Google Drive.':' '))}</p>${isTheory?`<div class="theory-progress" aria-label="نسبة إنجاز المحاضرة"><span style="width:${progress}%"></span></div><small class="theory-progress-label">تم إنجاز ${progress}%</small>`:''}${preview}${actions?`<div class="resource-actions">${actions}</div>`:''}${bankContent}${kind==='question'&&!isQuestionBank&&x.answer?`<details class="resource-answer"><summary>عرض الإجابة النموذجية</summary><div class="written-box">${esc(x.answer)}</div></details>`:''}${isTheory?lessonQuestionBanks(x):''}</article>`;
 }
 function sortStudentResources(rows){return [...(rows||[])].sort((a,b)=>Number(a.order||a.lectureNumber||0)-Number(b.order||b.lectureNumber||0)||[a.unit,a.lecture,a.title].filter(Boolean).join(' ').localeCompare([b.unit,b.lecture,b.title].filter(Boolean).join(' '),'ar',{numeric:true}));}
@@ -1723,7 +1940,14 @@ function theoryStudentList(materials){
 }
 function bindTheoryResourceActions(){
   const code=currentStudentResources?.student?.studentCode||'';
-  document.querySelectorAll('[data-theory-open]').forEach(link=>link.addEventListener('click',()=>{const id=link.dataset.theoryOpen,item=(currentStudentResources.materials||[]).find(row=>String(row.id)===String(id));if(item)item.progress=Math.max(Number(item.progress||0),25);window.MFCloud?.recordLectureProgress?.(code,id,25,'materials').catch(()=>{});}));
+  document.querySelectorAll('[data-theory-open]').forEach(link=>link.addEventListener('click',()=>{const id=link.dataset.theoryOpen,item=(currentStudentResources.materials||[]).find(row=>String(row.id)===String(id));if(!item||!(['theory','practical'].includes(item.lectureCategory)||['class-link','theory-lecture','practical-lecture'].includes(item.resourceType)))return;item.progress=Math.max(Number(item.progress||0),25);window.MFCloud?.recordLectureProgress?.(code,id,25,'materials').catch(()=>{});}));
+  document.querySelectorAll('[data-lecture-resource-file]').forEach(button=>button.onclick=async()=>{
+    const tab=window.open('about:blank','_blank');if(tab)tab.opener=null;button.disabled=true;
+    try{const result=await window.MFCloud.getCurriculumFileUrl(code,'materials',button.dataset.lectureResourceFile),url=requireCurriculumFileUrl(result.url);
+      if(tab)tab.location.replace(url);else location.assign(url);
+    }catch(error){tab?.close();toast(firebaseFriendlyError(error,'تعذر فتح ملف المحاضرة.'));}
+    finally{button.disabled=false;}
+  });
   document.querySelectorAll('[data-theory-complete]').forEach(button=>button.onclick=async()=>{button.disabled=true;button.classList.add('is-loading');try{const result=await window.MFCloud.recordLectureProgress(code,button.dataset.theoryComplete,100,'materials'),item=(currentStudentResources.materials||[]).find(row=>String(row.id)===String(button.dataset.theoryComplete));if(item){item.progress=Number(result.percent||100);item.completed=true;item.viewed=true;}renderUnifiedResourcesPage();toast('تم تسجيل المحاضرة كمكتملة');}catch(error){button.disabled=false;button.classList.remove('is-loading');toast(firebaseFriendlyError(error,'تعذر حفظ تقدم المحاضرة.'));}});
   document.querySelectorAll('[data-student-destination]').forEach(link=>link.addEventListener('click',()=>{try{sessionStorage.setItem('tm-student-target-tab',link.dataset.studentDestination);}catch(_){}}));
   const focusId=sessionStorage.getItem('tm-theory-focus')||'';if(focusId){const card=document.querySelector(`[data-resource-id="${CSS.escape(focusId)}"]`);if(card){sessionStorage.removeItem('tm-theory-focus');card.classList.add('focus-pulse');setTimeout(()=>card.scrollIntoView({behavior:'smooth',block:'center'}),80);}}
@@ -1734,8 +1958,9 @@ function bindQuestionBankActions(){
     try{
       if(!window.MFCloud?.getCurriculumFileUrl)throw new Error('question-bank-file-service-unavailable');
       const code=currentStudentResources?.student?.studentCode||'',result=await window.MFCloud.getCurriculumFileUrl(code,button.dataset.questionBankCollection||'question_banks',button.dataset.questionBankFile);
+      if(code!==(currentStudentResources?.student?.studentCode||'')){placeholder?.close();return;}
       if(!result?.url)throw new Error('question-bank-file-unavailable');
-      const url=requireHttpsFileUrl(result.url);if(placeholder)placeholder.location.replace(url);else location.assign(url);
+      const url=requireCurriculumFileUrl(result.url);if(placeholder)placeholder.location.replace(url);else location.assign(url);
     }catch(error){if(placeholder)placeholder.close();toast(firebaseFriendlyError(error,'تعذر فتح ملف بنك الأسئلة. حاول مرة أخرى.'));}
     finally{button.disabled=false;button.classList.remove('is-loading');}
   });
@@ -1750,11 +1975,27 @@ function renderUnifiedResourcesPage(){
   document.querySelectorAll('[data-resource-cross-link]').forEach(link=>{const url=new URL(link.getAttribute('href'),document.baseURI);url.searchParams.delete('code');link.href=url.href;});
   const theoryTools=document.getElementById('theoryStudentTools');if(theoryTools){theoryTools.hidden=false;const unitSelect=document.getElementById('theoryStudentUnit'),selected=unitSelect?.value||'',units=[...new Set(materials.map(item=>item.unit).filter(Boolean))];if(unitSelect){unitSelect.innerHTML=`<option value="">كل الوحدات</option>${units.map(value=>`<option ${value===selected?'selected':''}>${esc(value)}</option>`).join('')}`;}}
   if(m)m.innerHTML=materials.length?(resourceMode==='theory'?theoryStudentList(materials):materials.map(x=>resourceCard(x,'material')).join('')):'<div class="portal-empty"><span class="iconbox" data-icon="book-open"></span><h3>لا توجد محاضرات منشورة لهذا المسار بعد</h3><p>ستظهر المحاضرات والملفات هنا فور إضافتها من لوحة الإدارة.</p></div>';
+  if(q&&!document.getElementById('studentBankSearch')){
+    const tools=document.createElement('div');tools.className='student-bank-tools';
+    const label=document.createElement('label'),input=document.createElement('input'),count=document.createElement('p');
+    label.textContent='ابحث في بنوكك المتاحة';input.id='studentBankSearch';input.type='search';input.placeholder='العنوان أو الدرس';label.append(input);
+    count.id='studentBankCount';count.setAttribute('role','status');tools.append(label,count);q.before(tools);
+    input.addEventListener('input',()=>filterStudentBanks());
+  }
   if(q)q.innerHTML=questions.length?questions.map(x=>resourceCard(x,'question')).join(''):'<div class="portal-empty"><span class="iconbox" data-icon="help-circle"></span><h3>لا توجد بنوك أسئلة منشورة لهذا المسار بعد</h3><p>ستظهر الأسئلة وملفات PDF هنا فور نشرها من لوحة الإدارة.</p></div>';
+  if(q){filterStudentBanks();enhanceAssessmentCode(q);}
   if(q||resourceMode==='theory')bindQuestionBankActions();
-  if(resourceMode==='theory')bindTheoryResourceActions();hydrateIcons();
+  if(m)bindTheoryResourceActions();hydrateIcons();
 }
 window.changeResourceStudent=function(){const oldCode=currentStudentResources?.student?.studentCode||currentStudentResources?.student?.code;if(oldCode)window.MFCloud?.clearPortalSession?.(oldCode,'student');currentStudentResources=null;const form=document.getElementById('studentResourceCodeForm'),content=document.getElementById('studentResourcesContent'),summary=document.getElementById('resourceStudentSummary'),message=document.getElementById('resourceAccessMessage');if(content){content.hidden=true;content.textContent='';}if(summary){summary.hidden=true;summary.textContent='';}if(message){message.hidden=false;message.textContent='اكتب كود الطالب لفتح محتوى مساره.';message.className='resource-access-message';}form?.querySelector('[name="query"]')?.focus();};
+function filterStudentBanks(){
+  const grid=document.getElementById('questionsPageGrid'),input=document.getElementById('studentBankSearch'),count=document.getElementById('studentBankCount');
+  if(!grid||!input||!count)return;
+  const normalize=value=>String(value||'').normalize('NFKC').toLowerCase().replace(/[أإآ]/g,'ا').replace(/[\u064B-\u065F\u0670]/g,'');
+  const query=normalize(input.value.trim());let visible=0;
+  grid.querySelectorAll('.question-bank-card').forEach(card=>{const show=!query||normalize(card.textContent).includes(query);card.hidden=!show;if(show)visible++;});
+  count.textContent=visible+' بنك متاح في النتائج المعروضة';
+}
 function setupStudentResourcesPage(){
   const form=document.getElementById('studentResourceCodeForm');if(!form)return;
   const input=form.querySelector('[name="query"]'),remember=form.querySelector('[name="rememberCode"]'),button=form.querySelector('button[type="submit"]'),message=document.getElementById('resourceAccessMessage');
@@ -1787,7 +2028,7 @@ function examAnswerIssue(questions,answers){
 }
 
 function renderExamQuestionHtml(q,i){
-  const written=q.type==='essay'||q.type==='code'||q.type==='fill',options=Array.isArray(q.options)?q.options:[];return `<article class="exam-question-card" data-question-index="${i}"><div class="exam-question-number">السؤال ${i+1} · ${esc(q.mark||1)} درجة</div><h3 class="exam-question-prompt" tabindex="-1" ${q.type==='code'?'data-assessment-code-prompt':''} data-assessment-copy="prompt" dir="auto" style="white-space:pre-wrap;unicode-bidi:plaintext;tab-size:4">${esc(q.question)}</h3>${written?`<label class="exam-essay-field"><span>${q.type==='code'?'اكتب الكود':q.type==='fill'?'أكمل الفراغ':'اكتب إجابتك بوضوح'} <small id="examAnswerLimit${i}">حتى ${examAnswerLimit(q)} حرف للسؤال؛ إجمالي الإجابات 64KB.</small></span><textarea name="q${i}" maxlength="${examAnswerLimit(q)}" aria-describedby="examAnswerLimit${i}" rows="${q.type==='code'?10:q.type==='fill'?2:6}" ${q.type==='code'?`dir="ltr" spellcheck="false" data-assessment-code-editor data-code-language="${esc(q.language||'Code')}"`:''} placeholder="${q.type==='code'?'اكتب الكود هنا...':'اكتب إجابتك هنا...'}"></textarea></label>`:`<div class="exam-options">${options.map((o,oi)=>`<label class="exam-option"><input type="radio" name="q${i}" value="${oi}"><span class="exam-option-marker">${esc(q.optionLabels?.[oi]||String(oi+1))}</span><span data-assessment-copy="choice">${esc(o)}</span></label>`).join('')}</div>`}</article>`;
+  const written=q.type==='essay'||q.type==='code'||q.type==='fill',options=Array.isArray(q.options)?q.options:[];return `<article class="exam-question-card" data-question-index="${i}"><div class="exam-question-number">السؤال ${i+1} · ${esc(q.mark||1)} درجة</div><h3 class="exam-question-prompt" tabindex="-1" data-assessment-copy="prompt" dir="auto" style="white-space:pre-wrap;unicode-bidi:plaintext;tab-size:4">${homeworkPromptHtml(q.question,q.type==='code')}</h3>${written?`<label class="exam-essay-field"><span>${q.type==='code'?'اكتب الكود':q.type==='fill'?'أكمل الفراغ':'اكتب إجابتك بوضوح'} <small id="examAnswerLimit${i}">حتى ${examAnswerLimit(q)} حرف للسؤال؛ إجمالي الإجابات 64KB.</small></span><textarea name="q${i}" maxlength="${examAnswerLimit(q)}" aria-describedby="examAnswerLimit${i}" rows="${q.type==='code'?10:q.type==='fill'?2:6}" ${q.type==='code'?`dir="ltr" spellcheck="false" data-assessment-code-editor data-code-language="${esc(q.language||'Code')}"`:''} placeholder="${q.type==='code'?'اكتب الكود هنا...':'اكتب إجابتك هنا...'}"></textarea></label>`:`<div class="exam-options">${options.map((o,oi)=>`<label class="exam-option"><input type="radio" name="q${i}" value="${oi}"><span class="exam-option-marker">${esc(q.optionLabels?.[oi]||String(oi+1))}</span><span data-assessment-copy="choice">${esc(o)}</span></label>`).join('')}</div>`}</article>`;
 }
 function examCairoDateTime(value){const date=new Date(value);return Number.isFinite(date.getTime())?date.toLocaleString('ar-EG',{timeZone:'Africa/Cairo',dateStyle:'medium',timeStyle:'short'}):'';}
 function cleanAnswerLine(line){return String(line||'').replace(/^(answer|correct|الإجابة|الاجابة|الإجابة الصحيحة|الاجابة الصحيحة)\s*[:=：-]?\s*/i,'').trim();}
@@ -2065,11 +2306,7 @@ function registerServiceWorker(){
     Promise.all([
       navigator.serviceWorker.getRegistrations().then(rows=>Promise.all(rows.map(row=>row.unregister()))),
       'caches' in window?caches.keys().then(keys=>Promise.all(keys.filter(key=>key.startsWith('technominds-')).map(key=>caches.delete(key)))):Promise.resolve()
-    ]).finally(()=>{
-      if(navigator.serviceWorker.controller&&!sessionStorage.getItem('mf_local_sw_cleaned')){
-        sessionStorage.setItem('mf_local_sw_cleaned','1');location.reload();
-      }
-    });
+    ]).catch(()=>{});
     return;
   }
   window.addEventListener('load',async()=>{
@@ -2081,15 +2318,12 @@ function registerServiceWorker(){
       registration.addEventListener('updatefound',()=>{const worker=registration.installing;worker?.addEventListener('statechange',()=>{if(worker.state==='installed'&&navigator.serviceWorker.controller)notifyUpdate();});});
     }catch(_){ }
   });
-  navigator.serviceWorker.addEventListener('controllerchange',()=>{try{if(protectedStudentWorkOpen()||location.pathname.endsWith('teacher-login.html')||document.querySelector('[role=dialog]')){sessionStorage.setItem('mf_sw_reload_deferred_v6400','1');return;}if(sessionStorage.getItem('mf_sw_reloaded_v6400'))return;sessionStorage.setItem('mf_sw_reloaded_v6400','1');location.reload();}catch(_){ }});
+  // Never reload an open document on controller change. A new navigation
+  // receives the new shell after the old tabs close.
 }
 function setupPWAInstall(){
-  const button=document.getElementById('installAppButton');if(!button)return;let installPrompt=null;
-  // Let the browser own its native install UI. The platform button provides
-  // manual instructions, avoiding a suppressed-banner warning in DevTools.
-  window.addEventListener('beforeinstallprompt',()=>{button.hidden=false;});
-  button.addEventListener('click',async()=>{if(!installPrompt)return toast('يمكنك تثبيت الموقع من قائمة المتصفح');installPrompt.prompt();await installPrompt.userChoice;installPrompt=null;button.hidden=true;});
-  window.addEventListener('appinstalled',()=>{button.hidden=true;toast('تم تثبيت المنصة على الهاتف');});
+  const button=document.getElementById('installAppButton');
+  window.TechnoMindsInstall?.bind(button,()=>toast('يمكنك تثبيت الموقع من قائمة المتصفح'));
 }
 function setupClientErrorReporting(){const report=(kind,event={})=>{const allowed=['Error','TypeError','ReferenceError','SyntaxError','RangeError','URIError','EvalError','UnhandledRejection'];const payload={kind:allowed.includes(kind)?kind:'Error',page:location.pathname,line:Number(event.lineno)||0,column:Number(event.colno)||0};window.MFCloud?.reportClientError?.(payload).catch(()=>{});};window.addEventListener('error',event=>report(event.error?.name||'Error',event));window.addEventListener('unhandledrejection',()=>report('UnhandledRejection'));}
 

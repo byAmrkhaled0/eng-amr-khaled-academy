@@ -852,6 +852,7 @@ body.exam-open{overflow:hidden}.exam-overlay{padding:max(10px,env(safe-area-inse
 @media(max-width:360px){.app-service-card{padding:12px;min-height:150px}.student-tabbar button span:last-child{font-size:.65rem}.exam-navigation #examExitBtn{font-size:0;width:46px;padding:8px}.exam-navigation #examExitBtn svg{margin:0}.exam-app-header h2{max-width:150px}}
 @media(max-width:760px){.attendance-month-filter{width:100%;min-width:0}.attendance-month-view .attendance-mini-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.student-ranking-card{grid-template-columns:1fr}.student-editor-v63{padding:16px}.motivation-history-v63 article{align-items:flex-start}.student-profile-toolbar-v637{display:grid}.student-profile-toolbar-v637>div:last-child{display:grid;grid-template-columns:1fr}.student-profile-toolbar-v637 input{width:100%}.profile-summary-grid-v637{grid-template-columns:repeat(2,minmax(0,1fr))}.portal-action-alert{align-items:flex-start}}
 .student-pagination-v637{display:flex;align-items:center;justify-content:center;gap:12px;flex-wrap:wrap;margin:14px 0}.student-pagination-v637 small{color:var(--muted);font-weight:800}
+.student-pagination-v637[hidden]{display:none!important}
 .parent-month-filter-v637{display:flex;align-items:center;justify-content:flex-end;gap:10px;margin-bottom:12px;color:var(--muted);font-weight:900}.parent-month-filter-v637 select{min-height:44px;border:1px solid var(--border);border-radius:13px;background:var(--surface);color:var(--text);padding:8px 12px;font:inherit;font-weight:900}@media(max-width:760px){.parent-month-filter-v637{display:grid;justify-content:stretch}.parent-month-filter-v637 select{width:100%}}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation-duration:.01ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important;transition-duration:.01ms!important}}
 
@@ -943,3 +944,11 @@ button:active{transform:translateY(1px)}
 @media print{.report-print-button,.parent-month-filter-v637{display:none!important}body.printing-parent-report #parentMonthlyReport{color:#111;background:#fff}body.printing-parent-report .parent-panel-v40{break-inside:auto!important}body.printing-parent-report .report-list-row-v40{break-inside:avoid}body.printing-parent-report .parent-detail-grid-v40{display:block!important}}
 
 html.payment-dialog-open,body.payment-dialog-open{overflow-y:hidden}
+
+/* Student bank content is searchable without replacing the authenticated card grid. */
+.student-bank-tools{display:grid;gap:6px;margin-block:14px;min-width:0}
+.student-bank-tools label{display:grid;gap:6px}
+.student-bank-tools input{width:100%;max-width:32rem}
+.question-bank-card[hidden]{display:none!important}
+.question-bank-card .written-box,.learning-written-content .written-box,.lesson-question-banks .written-box{white-space:pre-wrap;overflow-wrap:anywhere;min-width:0}
+:is(.question-bank-card,.learning-written-content,.lesson-question-banks) .tm-homework-code-block{display:block;direction:ltr;text-align:left;white-space:pre;overflow-x:auto;max-width:100%;overflow-wrap:normal;unicode-bidi:isolate;font-family:Consolas,monospace}

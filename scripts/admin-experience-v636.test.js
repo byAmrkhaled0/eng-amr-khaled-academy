@@ -44,7 +44,7 @@ test('payment confirmation is immediate, idempotent and does not wait for a seco
 test('payment cards explain zero prices and never leave the primary action silently disabled',()=>{
   const payments=read('assets/v60-payments.js'),backend=read('functions/index.js');
   assert.match(payments,/missingPrice\?'حدد السعر أولًا'/);
-  assert.match(payments,/if\(number\(row\.expected\)<=0\)\{[\s\S]{0,180}return focusCoursePrice/);
+  assert.match(payments,/if\(number\(row\.expected\)<=0\)\{[\s\S]{0,400}return focusCoursePrice/);assert.match(payments,/row\.priceState==='historical-locked'/);
   assert.match(payments,/editor\.open=true/);
   assert.match(payments,/applySavedCoursePrices\(\)/);
   assert.doesNotMatch(payments,/saveSettings\(adminData\.settings\)[\s\S]{0,300}await loadDashboard/);

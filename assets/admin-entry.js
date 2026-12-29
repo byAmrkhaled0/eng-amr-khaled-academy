@@ -1,6 +1,13 @@
 /* Teacher login stays small; admin scripts load only after a verified staff profile. */
 (function(){
   'use strict';
+  const themeButton=document.getElementById('loginThemeToggle');
+  themeButton?.addEventListener('click',()=>{
+    const theme=document.documentElement.dataset.theme==='dark'?'light':'dark';
+    document.documentElement.dataset.theme=theme;
+    try{localStorage.setItem('theme',theme);}catch(_){}
+    themeButton.setAttribute('aria-label',theme==='dark'?'الوضع الفاتح':'الوضع الداكن');
+  });
   const form=document.getElementById('loginForm');
   if(!form)return;
   const resetButton=document.getElementById('adminPasswordReset');

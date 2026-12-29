@@ -15,6 +15,10 @@ test.before(async () => {
     firestore:{host:'127.0.0.1',port:require('./testing/emulator-ports').emulatorPort('FIRESTORE_EMULATOR_HOST'),rules:fs.readFileSync(path.join(root,'firestore.rules'),'utf8')},
     storage:{host:'127.0.0.1',port:require('./testing/emulator-ports').emulatorPort('FIREBASE_STORAGE_EMULATOR_HOST'),rules:fs.readFileSync(path.join(root,'storage.rules'),'utf8')}
   });
+  // Storage upload IDs below are unique per run. The SDK only clears root
+  // objects, so nested upload paths must never be reused across runs.
+  await env.clearStorage();
+  await env.clearFirestore();
   await env.withSecurityRulesDisabled(async context => {
     const db=context.firestore();
     await setDoc(doc(db,'users/admin-uid'),{role:'admin',active:true});
@@ -140,7 +144,7 @@ test('teacher upload type, size and unverified/admin scope are enforced',async()
 });
 
 test('homework upload grants are exact, expiring and cannot authorize update or arbitrary type/size',async()=>{
-  const studentCode='12345678',bytes=Buffer.from('%PDF-fixture'),uploadId='10000000-0000-4000-8000-000000000001';
+  const studentCode='12345678',bytes=Buffer.from('%PDF-fixture'),uploadId=require('node:crypto').randomUUID();
   async function grant(id,patch={}){await env.withSecurityRulesDisabled(async context=>{await setDoc(doc(context.firestore(),'_homework_upload_tokens/'+id),{studentCode,safeName:'work.pdf',size:bytes.length,contentType:'application/pdf',expiresAt:Timestamp.fromMillis(Date.now()+60000),...patch});});}
   const anonymous=env.unauthenticatedContext().storage(),target=ref(anonymous,`homework/${studentCode}/${uploadId}/work.pdf`);
   await assertFails(uploadBytes(target,bytes,{contentType:'application/pdf'}));await grant(uploadId);await assertSucceeds(uploadBytes(target,bytes,{contentType:'application/pdf'}));await assertFails(updateMetadata(target,{cacheControl:'public,max-age=60'}));
@@ -159,7 +163,7 @@ test('unknown Firestore and Storage paths deny reads and writes even to Admin',a
 });
 
 test('binary overwrite with a still-valid homework grant must obey update:false',async()=>{
-  const bytes=Buffer.from('%PDF-overwrite'),uploadId='10000000-0000-4000-8000-000000000099',studentCode='12345678';
+  const bytes=Buffer.from('%PDF-overwrite'),uploadId=require('node:crypto').randomUUID(),studentCode='12345678';
   await env.withSecurityRulesDisabled(async context=>{await setDoc(doc(context.firestore(),'_homework_upload_tokens/'+uploadId),{studentCode,safeName:'repeat.pdf',size:bytes.length,contentType:'application/pdf',expiresAt:Timestamp.fromMillis(Date.now()+60000)});});
   const target=ref(env.unauthenticatedContext().storage(),`homework/${studentCode}/${uploadId}/repeat.pdf`);
   await assertSucceeds(uploadBytes(target,bytes,{contentType:'application/pdf'}));

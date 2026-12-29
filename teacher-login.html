@@ -2,6 +2,7 @@
 
 <html data-theme="light" dir="rtl" lang="ar">
 <head>
+<script defer src="/assets/pwa-install.js?v=70.0.11&amp;rev=c59e65927d1a"></script>
 <script src="assets/theme-init.js?v=70.0.11&rev=c7f1b80ef7"></script>
 <meta charset="utf-8"/>
 <meta content="width=device-width, initial-scale=1, viewport-fit=cover" name="viewport"/>
@@ -28,16 +29,17 @@
 
 
 <link rel="stylesheet" href="assets/login-critical.css?v=70.0.11-phase54&rev=7f2d40ae2c58">
+<link rel="stylesheet" href="assets/teacher-login-premium.css?v=71.0.0&amp;rev=e21011aeadda">
 </head>
 <body id="top">
 <div class="login-page" id="adminRoot">
 <section class="login-identity" aria-label="Techno Minds">
 <div class="logo"><span class="logo-mark" aria-hidden="true"></span><span>TECHNO MINDS <small>Programming &amp; AI</small></span></div>
-<div class="login-intro"><span class="login-eyebrow">مرحبًا بك في</span><h2>Techno Minds</h2><p>منصة تعلم متكاملة لمستقبل أفضل</p></div>
+<div class="login-intro"><span class="login-eyebrow">مساحة فريق التعليم</span><h2>إدارة التعلّم<br>بوضوح وثقة</h2><p>تابع الطلاب والمحتوى والتقييمات من مساحة عمل واحدة.</p></div>
 <div class="login-capabilities"><span>إدارة سهلة وفعالة</span><span>متابعة شاملة للطلاب</span><span>تقارير دقيقة</span><span>تعليم حديث ومبتكر</span></div>
 </section>
 <section class="card login-card" aria-labelledby="teacherLoginTitle">
-<span class="login-eyebrow">أهلًا بعودتك</span><h1 class="section-title" id="teacherLoginTitle">تسجيل دخول المدرس</h1><p class="login-description">أدخل بيانات حسابك للمتابعة إلى لوحة التحكم</p>
+<button class="login-theme-toggle" id="loginThemeToggle" type="button" aria-label="تغيير وضع الألوان">تغيير الوضع</button><span class="login-eyebrow">أهلًا بعودتك</span><h1 class="section-title" id="teacherLoginTitle">تسجيل دخول المدرس</h1><p class="login-description">أدخل بيانات حسابك للمتابعة إلى لوحة التحكم</p>
 <form class="grid" id="loginForm">
 <div class="field"><label for="adminEmail">البريد الإلكتروني</label><input id="adminEmail" autocomplete="username" inputmode="email" name="email" placeholder="اكتب بريد الإدارة" required="" type="email" dir="ltr"/></div>
 <div class="field"><label for="adminPassword">كلمة المرور</label><input id="adminPassword" autocomplete="current-password" name="password" placeholder="اكتب كلمة المرور" required="" type="password" dir="ltr"/></div>
@@ -53,36 +55,42 @@
 
 <script defer src="https://www.gstatic.com/firebasejs/10.12.5/firebase-functions-compat.js"></script>
 <script defer src="assets/firebase-config.js?v=64.0.0&rev=ea570dca99"></script>
-<script defer src="assets/firebase-sync.js?v=70.0.11&rev=c22ad085f6"></script>
+<script defer src="assets/firebase-sync.js?v=70.0.11&rev=8044b01a6d77"></script>
 <script defer src="assets/admin-entry.js?v=70.0.11&rev=55fc735716"></script>
 <template id="adminStyles">
-<link href="assets/site.css?v=64.0.0&rev=e1929c06fc" rel="stylesheet"/>
+<link rel="stylesheet" href="assets/lesson-summary.css?v=70.0.11&rev=a8101261b30b">
+<link href="assets/site.css?v=64.0.0&rev=352b6b1513e4" rel="stylesheet"/>
 <link href="assets/v55.css?v=64.0.0&rev=ab38dda0f5" rel="stylesheet"/>
 <link href="assets/v56.css?v=64.0.0&rev=d7d8a640ef1f" rel="stylesheet"/>
 <link href="assets/v60-technominds.css?v=70.0.11&rev=1aad12527e" rel="stylesheet"/>
 <link rel="stylesheet" href="assets/v61-design.css?v=64.0.0&rev=af54d8034a">
 <link rel="stylesheet" href="assets/v65-redesign.css?v=66.2.0&rev=682bb75e8e">
-<link rel="stylesheet" href="assets/v67-learning-hub.css?v=70.0.11&rev=296d12984ea0">
-<link rel="stylesheet" href="assets/v674-admin.css?v=70.0.11&rev=a87f036c1714">
+<link rel="stylesheet" href="assets/v67-learning-hub.css?v=70.0.11&rev=7d92644cfa15">
+<link rel="stylesheet" href="assets/v674-admin.css?v=70.0.11&rev=151730508a53">
+
 </template>
 <template id="adminBundles">
 <script defer data-admin-sections="materials theoryLectures curriculum questionBanks assignments exams backup settings" src="https://www.gstatic.com/firebasejs/10.12.5/firebase-storage-compat.js"></script>
 <script defer src="assets/student-grade-records.js?v=70.0.11&rev=2b7d02693d"></script>
 <script defer src="assets/portal-results.js?v=70.0.11&rev=8c475da9d0"></script>
 <script defer src="assets/account-domain.js?v=70.0.11"></script>
-<script defer src="assets/app.js?v=70.0.11&rev=a852aa712c"></script>
+<script defer src="assets/app.js?v=70.0.11&amp;rev=79a0b9efdeec"></script>
 <script defer src="assets/offline-attendance.js?v=65.0.8&rev=b2c9fb3947"></script>
-<script defer src="assets/admin.js?v=70.0.11&rev=18a0dea864e3"></script>
+<script defer src="assets/admin-roster-state.js?v=70.0.11&rev=0a64b9c08ce9"></script>
+<script defer src="assets/admin.js?v=70.0.11&rev=6bd8b82c0291"></script>
 <script defer data-admin-sections="curriculum warnings" src="assets/account-admin.js?v=70.0.11"></script>
 <script defer data-admin-sections="settings" src="assets/site-media.js?v=70.0.11"></script>
 <script defer data-admin-sections="settings" src="assets/site-media-admin.js?v=70.0.11"></script>
-<script defer data-admin-sections="curriculum questionBanks theoryLectures" src="assets/curriculum-admin.js?v=70.0.11&rev=721154365021"></script>
-<script defer src="assets/v53-upgrades.js?v=64.0.0&rev=552ef1138a"></script>
+<script defer data-admin-sections="curriculum theoryLectures materials" src="assets/lesson-summary-ui.js?v=70.0.11&rev=0337a96e5ff9"></script>
+<script defer data-admin-sections="curriculum questionBanks theoryLectures" src="assets/curriculum-admin.js?v=70.0.11&rev=6c78ae1558b8"></script>
+<script defer src="assets/v53-upgrades.js?v=70.0.11&rev=3b653c1b403a"></script>
 <script defer src="assets/v55-admin.js?v=64.0.0&rev=7f9e38c063"></script>
-<script defer src="assets/v56-fixes.js?v=70.0.11&rev=45bb1d99968a"></script>
+<script defer src="assets/v56-fixes.js?v=70.0.11&amp;rev=ed4362b8cc5e"></script>
 <script defer data-admin-sections="overview payments" src="assets/v60-payments.js?v=70.0.11&rev=a6a2d47342"></script>
-<script defer data-admin-sections="exams assignments materials theoryLectures" src="assets/v60-admin-workflow.js?v=70.0.11&rev=dd854648b0d7"></script>
-<script defer src="assets/v63-admin-experience.js?v=70.0.11&rev=d203c96b78"></script>
+<script defer data-admin-sections="assignments" src="assets/admin-assessment-picker.js?v=70.0.11&amp;rev=4333ec95e0d9"></script>
+<script defer data-admin-sections="assignments exams questionBanks curriculum" src="assets/admin-assessment-preview.js?v=70.0.11&rev=381ace51bbb2"></script>
+<script defer data-admin-sections="exams assignments materials theoryLectures questionBanks" src="assets/v60-admin-workflow.js?v=70.0.11&amp;rev=56f1c68fb211"></script>
+<script defer src="assets/v63-admin-experience.js?v=70.0.11&rev=beeedb322eee"></script>
 <script defer src="assets/v64-admin-operations.js?v=70.0.11&rev=f6c4b80984"></script>
 <script defer src="assets/v638-admin-recovery.js?v=64.0.0-recovery&rev=2cd71e9970"></script>
 <script defer data-admin-sections="students exams assignments" src="assets/v65-enhancements.js?v=65.0.0&rev=54783efe06"></script>

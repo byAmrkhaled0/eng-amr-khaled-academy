@@ -12,18 +12,66 @@
     state.logo=state.logo||navbar.querySelector('.logo');
     header.classList.add('account-topbar');
     navbar.querySelector('.navlinks')?.remove();
-    navbar.querySelectorAll('.tm-header-login,.tm-header-booking,.v56-site-menu-button').forEach(n=>n.remove());
+    navbar.querySelectorAll('.tm-header-booking,.v56-site-menu-button,.tm-header-login').forEach(n=>n.remove());
+    if(!navbar.querySelector('.tm-account-site-menu')){
+      const siteMenu=document.createElement('div');siteMenu.className='tm-account-site-menu';
+      siteMenu.innerHTML='<button type="button" class="account-menu-trigger" aria-label="الأقسام" aria-haspopup="dialog" aria-controls="accountNavigationMenu" aria-expanded="false">'+icon('menu')+'<span>الأقسام</span></button>';
+      const trigger=siteMenu.firstElementChild;
+      const menu=document.createElement('dialog');menu.id='accountNavigationMenu';menu.className='account-navigation-menu';menu.setAttribute('aria-labelledby','accountNavigationTitle');
+      menu.innerHTML='<div class="account-navigation-head"><div><small>TECHNO MINDS</small><h2 id="accountNavigationTitle">تصفح الأقسام</h2></div><button type="button" class="account-navigation-close" aria-label="إغلاق القائمة">×</button></div>'+
+        '<nav aria-label="التنقل بين الأقسام"><div class="account-navigation-group tm-account-menu-sections"></div><div class="account-navigation-group account-navigation-site"><strong>الموقع</strong><div class="account-navigation-links">'+
+        [['index.html','الرئيسية','home'],['index.html#tracks','المسارات','book-open'],['index.html#top-students','الأوائل','star'],['about.html','نبذة عني','user'],['reviews.html','التقييمات','sparkles'],['parent.html','ولي الأمر','users'],['exams.html','الاختبارات','clipboard']].map(([href,label,glyph])=>'<a href="'+href+'">'+icon(glyph)+'<span>'+label+'</span></a>').join('')+'</div></div></nav>';
+      document.body.append(menu);
+      const close=()=>{if(menu.open)menu.close();};
+      trigger.onclick=()=>{
+        const section=menu.querySelector('.tm-account-menu-sections');section.replaceChildren();
+        const heading=document.createElement('strong');heading.textContent=state.role==='student'?'حساب الطالب':'حساب ولي الأمر';section.append(heading);
+        const items=state.role==='student'?document.querySelectorAll('#studentResult .student-tabbar [data-student-tab]'):document.querySelectorAll('#parentMonthlyReport [data-parent-section]');
+        const links=document.createElement('div');links.className='account-navigation-links';section.append(links);
+        items.forEach(item=>{
+          const button=document.createElement('button');button.type='button';
+          const glyph=item.querySelector('[data-icon]')?.dataset.icon;if(glyph)button.innerHTML=icon(glyph);
+          const label=document.createElement('span');label.textContent=item.textContent.trim();button.append(label);
+          if(item.classList.contains('active')||item.getAttribute('aria-current')==='page')button.setAttribute('aria-current','page');
+          button.onclick=()=>{close();item.click();};links.append(button);
+        });
+        window.hydrateIcons?.(menu);menu.showModal();menu.scrollTop=0;trigger.setAttribute('aria-expanded','true');
+      };
+      menu.querySelector('.account-navigation-close').onclick=close;
+      menu.addEventListener('close',()=>{trigger.setAttribute('aria-expanded','false');trigger.focus({preventScroll:true});});
+      menu.addEventListener('click',event=>{
+        if(event.target.closest('a[href]'))close();
+        if(event.target===menu){const r=menu.getBoundingClientRect();if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)close();}
+      });
+      navbar.insertBefore(siteMenu,navbar.querySelector('.header-actions'));
+    }
     document.querySelector('.mobile-bottom')?.remove();
     let actions=navbar.querySelector('.header-actions');
-    if(!navbar.querySelector('.account-menu-button')){
-      const menu=document.createElement('button');menu.type='button';menu.className='account-menu-button';menu.setAttribute('aria-label','فتح قائمة الحساب');menu.innerHTML=icon('menu');navbar.prepend(menu);
-      menu.onclick=()=>{if(role==='student'){openStudentMenu();return;}const more=document.querySelector('.tm-nav-more');if(innerWidth<=700&&more){more.open=!more.open;more.querySelector('summary')?.focus();}else document.body.classList.toggle('account-sidebar-collapsed');};
+    if(!navbar.querySelector('.account-profile-button')){
       const profile=document.createElement('button');profile.type='button';profile.className='account-profile-button';profile.setAttribute('aria-label','الحساب وتغيير الكود');actions?.append(profile);profile.onclick=()=>openAccess();
       if(role==='student'){
         const bell=document.createElement('button');bell.type='button';bell.className='account-bell';bell.setAttribute('aria-label','الإشعارات');bell.innerHTML=icon('bell')+'<b data-notification-badge hidden></b>';actions?.prepend(bell);bell.onclick=()=>selectStudentTab('notifications');
       }
     }
-    const profile=navbar.querySelector('.account-profile-button');if(profile)profile.textContent=String(student.name||'ط').trim().charAt(0);
+    const profile=navbar.querySelector('.account-profile-button');if(profile){profile.innerHTML=icon('user');profile.setAttribute('title','الحساب وتغيير الكود');}
+    if(role==='student'&&actions&&!actions.querySelector('.account-assistant-trigger')){
+      const assistant=document.createElement('button');
+      assistant.type='button';assistant.className='account-assistant-trigger';
+      assistant.setAttribute('aria-label','مساعد Techno Minds');
+      assistant.setAttribute('aria-expanded','false');
+      assistant.innerHTML='<img src="assets/techno-assistant-mark.svg" alt="" width="24" height="24">';
+      actions.append(assistant);
+      assistant.onclick=()=>{
+        const original=document.getElementById('studentHelpButton');if(!original)return;
+        if(!assistant.dataset.observing){
+          const observer=new MutationObserver(()=>assistant.setAttribute('aria-expanded',original.getAttribute('aria-expanded')||'false'));
+          observer.observe(original,{attributes:true,attributeFilter:['aria-expanded']});
+          assistant.dataset.observing='true';
+        }
+        original.click();
+        assistant.setAttribute('aria-expanded',original.getAttribute('aria-expanded')||'false');
+      };
+    }
     if(!document.getElementById('accountAccessDialog')){
       const dialog=document.createElement('dialog');dialog.id='accountAccessDialog';dialog.className='account-access-dialog';dialog.setAttribute('aria-labelledby','accountAccessTitle');
       dialog.innerHTML='<div class="account-dialog-head"><h2 id="accountAccessTitle">الحساب والدخول</h2><button type="button" aria-label="إغلاق">×</button></div>';
@@ -39,7 +87,7 @@
     }
     document.querySelector('.parent-hero-v29')?.remove();
     const dialog=document.getElementById('accountAccessDialog');if(dialog.open)dialog.close();
-    arrange();window.hydrateIcons?.(header);if(first)requestAnimationFrame(()=>window.scrollTo({top:0,behavior:'auto'}));
+    arrange();window.hydrateIcons?.(header);if(first&&role!=='student')requestAnimationFrame(()=>window.scrollTo({top:0,behavior:'auto'}));
   }
   function arrange(){
     if(!state.logo||!document.body.classList.contains('tm-account-active'))return;
@@ -71,25 +119,106 @@
     dialog.showModal();document.body.classList.add('student-menu-open');
     const menu=document.querySelector('.account-menu-button');menu?.setAttribute('aria-controls',dialog.id);menu?.setAttribute('aria-expanded','true');
   }
-  function studentPage(key,{history=true}={}){
+  // One owner for student navigation, history entries and deferred scrolling.
+  const studentNavigation={entry:null,key:null,frame:null,revision:0,pending:false,restoring:false,restoreToken:0,observer:null,restoreTimer:null,top:0,scrollTimer:null,positions:new Map()};
+  const newStudentEntry=()=>window.crypto?.randomUUID?.()||('student-'+Date.now()+'-'+Math.random());
+  function adoptStudentEntry(){
+    const current=window.history.state||{};
+    const entry=current.tmStudentEntry||newStudentEntry();
+    if(!current.tmStudentEntry)window.history.replaceState({...current,tmStudentEntry:entry},'',location.href);
+    studentNavigation.entry=entry;
+    return entry;
+  }
+  function rememberStudentScroll(persist=true){
+    const nav=studentNavigation;if(!nav.entry)return;
+    const top=nav.pending||nav.restoring?nav.top:Math.max(0,window.scrollY||0);
+    nav.positions.delete(nav.entry);nav.positions.set(nav.entry,top);
+    if(nav.positions.size>100)nav.positions.delete(nav.positions.keys().next().value);
+    if(persist&&window.history.state?.tmStudentEntry===nav.entry){
+      window.history.replaceState({...window.history.state,tmStudentScroll:top},'',location.href);
+    }
+  }
+  function stopStudentScrollRestore(){
+    const nav=studentNavigation;
+    ++nav.restoreToken;
+    if(nav.restoring&&nav.frame!==null){window.cancelAnimationFrame(nav.frame);nav.frame=null;}
+    nav.observer?.disconnect();nav.observer=null;
+    clearTimeout(nav.restoreTimer);nav.restoreTimer=null;nav.restoring=false;
+  }
+  function scheduleStudentScroll(dashboard,key,top){
+    const nav=studentNavigation,revision=++nav.revision;
+    if(nav.frame!==null)window.cancelAnimationFrame(nav.frame);
+    stopStudentScrollRestore();
+    nav.pending=true;nav.top=top;
+    nav.frame=window.requestAnimationFrame(()=>{
+      if(revision!==nav.revision)return;
+      nav.frame=null;nav.pending=false;
+      if(!dashboard.isConnected||dashboard.dataset.studentView!==key)return;
+      window.scrollTo({top,behavior:'auto'});window.dispatchEvent(new Event('scroll'));
+      // Lazy panels may initially be shorter than their saved scroll position.
+      if(top>0&&Math.abs((window.scrollY||0)-top)>1&&window.ResizeObserver){
+        nav.restoring=true;
+        const token=nav.restoreToken;
+        nav.observer=new ResizeObserver(()=>{
+          if(revision!==nav.revision||token!==nav.restoreToken||!nav.restoring||nav.frame!==null)return;
+          const frame=window.requestAnimationFrame(()=>{
+            if(revision!==nav.revision||token!==nav.restoreToken||!nav.restoring)return;
+            if(nav.frame===frame)nav.frame=null;
+            if(!dashboard.isConnected){stopStudentScrollRestore();return;}
+            if(document.documentElement.scrollHeight-window.innerHeight>=top-1){
+              window.scrollTo({top,behavior:'auto'});stopStudentScrollRestore();rememberStudentScroll();
+            }
+          });
+          nav.frame=frame;
+        });
+        nav.observer.observe(dashboard);nav.observer.observe(document.documentElement);
+        nav.restoreTimer=setTimeout(()=>{if(token===nav.restoreToken)stopStudentScrollRestore();},2500);
+      }
+    });
+  }
+
+  function studentPage(key,{history=true,restore=false}={}){
     const dashboard=document.querySelector('#studentResult .student-app-dashboard');if(!dashboard)return;
     const button=dashboard.querySelector('[data-student-tab="'+key+'"]');if(!button)return;
-    dashboard.dataset.studentView=key;
+    const nav=studentNavigation,changed=dashboard.dataset.studentView!==key;
+    if(!nav.entry)adoptStudentEntry();
+    if(history&&changed&&location.hash!=='#'+key){
+      if(nav.captured!==nav.entry)rememberStudentScroll();
+      nav.captured=null;
+      const entry=newStudentEntry();
+      window.history.pushState({studentPage:key,tmStudentEntry:entry,tmStudentScroll:0},'','#'+key);
+      nav.entry=entry;
+    }
+    dashboard.dataset.studentView=key;nav.key=key;
     const crumb=dashboard.querySelector('.student-page-breadcrumb');if(crumb){crumb.hidden=key==='overview';crumb.querySelector('span').textContent=button.textContent.trim();}
     dashboard.querySelectorAll('[data-student-tab]').forEach(n=>n.setAttribute('aria-current',n===button?'page':'false'));
     const dialog=document.getElementById('studentNavigationDialog');if(dialog?.open)dialog.close();
-    if(history&&location.hash!=='#'+key)window.history.pushState({studentPage:key},'','#'+key);
-    requestAnimationFrame(()=>{window.scrollTo({top:0,behavior:'auto'});window.dispatchEvent(new Event('scroll'));});
+    if(state.preservingStudentRefresh)return;
+    if(changed||restore){
+      const top=restore?(nav.positions.get(nav.entry)??Math.max(0,Number(window.history.state?.tmStudentScroll)||0)):0;
+      scheduleStudentScroll(dashboard,key,top);
+    }
   }
   function restoreStudentPage(){
     if(state.role!=='student')return;
-    const key=location.hash.slice(1)||'overview',nav=document.querySelector('#studentResult .student-tabbar'),button=[...(nav?.querySelectorAll('[data-student-tab]')||[])].find(n=>n.dataset.studentTab===key);
-    if(button&&!button.classList.contains('active')){state.restoringPage=true;try{button.click();}finally{state.restoringPage=false;}}
+    const key=location.hash.slice(1)||'overview',nav=studentNavigation;
+    const bar=document.querySelector('#studentResult .student-tabbar'),button=[...(bar?.querySelectorAll('[data-student-tab]')||[])].find(n=>n.dataset.studentTab===key);
+    if(!button)return;
+    const target=window.history.state?.tmStudentEntry;
+    if(target&&target===nav.entry&&nav.key===key)return; // popstate and hashchange can both fire
+    rememberStudentScroll(false);
+    adoptStudentEntry();
+    state.restoringPage=true;
+    try{
+      if(!button.classList.contains('active'))button.click();
+      else studentPage(key,{history:false,restore:true});
+    }finally{state.restoringPage=false;}
   }
 
   function openAccess(){const dialog=document.getElementById('accountAccessDialog');if(!dialog)return;const access=dialog.querySelector('.portal-access-switch');if(access)access.open=true;dialog.showModal();}
   async function signOut(){
     if(state.signingOut)return;state.signingOut=true;
+    if(state.role==='student')window.invalidateStudentPortalLifecycle?.();
     if(state.role==='student')await window.MFCloud?.unregisterStudentPushToken?.(state.code).catch(()=>{});
     window.MFCloud?.clearPortalSession?.(state.code,state.role);
     try{for(let i=sessionStorage.length-1;i>=0;i--){const key=sessionStorage.key(i);if(/student|parent|exam|portal/i.test(key))sessionStorage.removeItem(key);}}catch(_){}
@@ -127,9 +256,10 @@
     };
     requestAnimationFrame(()=>{if(!focus()){observer=new MutationObserver(focus);observer.observe(panel,{childList:true,subtree:true});timer=setTimeout(stop,10000);}});
   }
-  function mountStudent(box,student){
+  function mountStudent(box,student,{refresh=false}={}){
     document.body.classList.remove('student-menu-open');document.querySelector('.account-menu-button')?.setAttribute('aria-expanded','false');
     const nav=box.querySelector('.student-tabbar');if(!nav)return;
+    if('scrollRestoration' in window.history)window.history.scrollRestoration='manual';
     const dashboard=box.querySelector('.student-app-dashboard');if(dashboard.dataset.accountMounted)return;dashboard.dataset.accountMounted='true';
     const workspace=box.querySelector('.student-dashboard-content');workspace.prepend(workspace.querySelector('.student-app-header'));
     const widgets=workspace.querySelector('.student-dashboard-widgets');
@@ -141,15 +271,23 @@
     const crumb=document.createElement('nav');crumb.className='student-page-breadcrumb';crumb.setAttribute('aria-label','مسار الصفحة');crumb.hidden=true;crumb.innerHTML='<button type="button">الرئيسية</button><span></span>';crumb.firstChild.onclick=()=>selectStudentTab('overview');workspace.prepend(crumb);
     const overview=workspace.querySelector('[data-student-panel="overview"]'),extra=document.createElement('details');extra.className='student-home-details';extra.innerHTML='<summary>سجلك وأدوات التعلم والتفاصيل</summary><div></div>';
     const resources=overview.querySelector('.student-quick-links');if(resources){resources.setAttribute('aria-label','أقسامك الدراسية — بنفس حساب الطالب');}
-    const continuing=overview.querySelector('.continue-learning-card');if(continuing)overview.querySelector('.student-dashboard-widgets')?.after(continuing);
+    for(const [selector,key,label] of [['.student-home-tasks','homework','كل الواجبات'],['.student-dashboard-widget:not(.student-home-tasks)','grades','كل الدرجات']]){const heading=overview.querySelector(selector+' .student-section-heading');if(!heading)continue;const link=document.createElement('button');link.type='button';link.className='student-widget-shortcut';link.textContent=label;link.addEventListener('click',()=>selectStudentTab(key));heading.append(link);}
+      const continuing=overview.querySelector('.continue-learning-card');if(continuing)overview.querySelector('.student-dashboard-widgets')?.after(continuing);
     [...overview.children].filter(n=>n!==continuing&&n!==resources&&!n.classList.contains('student-dashboard-widgets')).forEach(n=>extra.lastChild.append(n));overview.append(extra);overview.prepend(...[widgets,continuing,resources].filter(node=>node&&node.parentElement===overview));
     const activity=widgets?.querySelector('.student-dashboard-widget:not(.student-home-tasks)');if(activity)extra.lastChild.prepend(activity);
     const secondary=workspace.querySelector('.student-secondary-kpis');if(secondary)extra.lastChild.prepend(secondary);
     const indicators=workspace.querySelector('.student-kpi-grid');
     if(indicators)widgets?.after(indicators,...workspace.querySelectorAll(':scope > .portal-action-alert'));
     const exit=document.createElement('button');exit.type='button';exit.className='account-sidebar-access student-sidebar-signout';exit.textContent='تسجيل الخروج';exit.onclick=signOut;nav.closest('.account-sidebar').append(exit);
+    // Capture before the tab handler hides the outgoing panel and the browser
+    // clamps scrollY to the new, possibly shorter document.
+    nav.addEventListener('click',event=>{
+      if(state.restoringPage||!event.target.closest('[data-student-tab]'))return;
+      rememberStudentScroll();studentNavigation.captured=studentNavigation.entry;
+      queueMicrotask(()=>{studentNavigation.captured=null;});
+    },true);
     nav.addEventListener('click',e=>{const button=e.target.closest('[data-student-tab]');if(button)studentPage(button.dataset.studentTab);});
-    requestAnimationFrame(restoreStudentPage);
+    if(!refresh)requestAnimationFrame(restoreStudentPage);
     chrome('student',student);
     if(previousCode&&previousCode!==state.code)inboxes.delete(previousCode);
     const pending=student.accessStatus==='pending'||student.active===false;
@@ -285,26 +423,44 @@
   async function curriculum(student){
     if(!curriculumBoot)curriculumBoot=(async()=>{
       await window.loadLazyScript('learning-progress','assets/learning-progress.js?v='+window.MF_ASSET_VERSION,()=>!!window.TMLearningProgress);
-      await window.loadLazyScript('curriculum-student','assets/curriculum-student.js?v='+window.MF_ASSET_VERSION,()=>!!window.TMStudentCurriculum);
+      await window.loadLazyScript('curriculum-student','assets/curriculum-student.js?v='+window.MF_ASSET_VERSION+'&rev=b2c8d047e8f6',()=>!!window.TMStudentCurriculum);
     })().catch(error=>{curriculumBoot=null;throw error;});
     await curriculumBoot;if(state.code!==String(student.studentCode))return;
     window.TMStudentCurriculum.setStudent(student);window.TMStudentCurriculum.show(student.studentCode);
   }
   function refreshAlerts(){if(state.role==='student'&&state.student)paintInbox(state.student);}
+  function restoreStudentRefreshSection(key){
+    const button=document.querySelector('#studentResult [data-student-tab="'+key+'"]');if(!button)return;
+    const nav=studentNavigation;
+    ++nav.revision;if(nav.frame!==null)window.cancelAnimationFrame(nav.frame);
+    nav.frame=null;nav.pending=false;stopStudentScrollRestore();
+    const restoring=state.restoringPage;state.preservingStudentRefresh=true;state.restoringPage=true;
+    try{button.click();}finally{state.preservingStudentRefresh=false;state.restoringPage=restoring;}
+  }
   function onTab(key,student){
-    studentPage(key,{history:!state.restoringPage});
+    studentPage(key,{history:!state.restoringPage,restore:state.restoringPage});
     if(key==='notifications')loadInbox(student).catch(()=>{});
     if(key==='exams')loadExams(student);
     if(key==='lectures')curriculum(student).catch(error=>{const host=document.querySelector('[data-account-lecture-host]');if(host){host.innerHTML='<p role="alert"></p><button type="button" class="btn ghost">إعادة المحاولة</button>';host.querySelector('p').textContent=error.message;host.querySelector('button').onclick=()=>onTab(key,student);}});
     refreshAlerts();document.dispatchEvent(new CustomEvent('technominds:student-tab',{detail:{key,code:student.studentCode}}));
   }
   window.addEventListener('resize',arrange,{passive:true});
+  window.addEventListener('scroll',()=>{
+    if(state.role!=='student'||!studentNavigation.entry||studentNavigation.pending||studentNavigation.restoring)return;
+    rememberStudentScroll(false);
+    clearTimeout(studentNavigation.scrollTimer);
+    studentNavigation.scrollTimer=setTimeout(()=>rememberStudentScroll(),180);
+  },{passive:true});
+  for(const event of ['wheel','touchstart','pointerdown','keydown']){
+    window.addEventListener(event,()=>{if(studentNavigation.restoring)stopStudentScrollRestore();},{passive:true});
+  }
+  window.addEventListener('pagehide',()=>{if(state.role==='student')rememberStudentScroll();});
   window.addEventListener('popstate',restoreStudentPage);
   window.addEventListener('hashchange',restoreStudentPage);
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshAlerts();});
   function refreshCurrentInbox(){const existing=inboxes.get(state.code);if(state.role==='student'&&state.student&&!document.hidden&&Date.now()-Number(existing?.loadedAt||0)>60000)loadInbox(state.student,{refresh:true}).catch(()=>{});}
   window.addEventListener('focus',refreshCurrentInbox);document.addEventListener('visibilitychange',refreshCurrentInbox);
   navigator.serviceWorker?.addEventListener?.('message',event=>{if(event.data?.type==='TM_STUDENT_NOTIFICATION_OPEN'&&event.data.studentCode===state.code&&state.role==='student'){if(window.protectedStudentWorkOpen?.())window.toast?.('الإشعار محفوظ. كمّل الامتحان أو الواجب المفتوح الأول.');else selectStudentTab(event.data.actionTab||'notifications');}if(event.data?.type==='TM_STUDENT_CONTENT_NEW'&&event.data.studentCode===state.code&&state.role==='student')loadInbox(state.student,{refresh:true}).catch(()=>{});});
-  window.TMAccount={mountStudent,mountParent,onTab,openAccess,rememberExams,refreshAlerts,openActivity};
+  window.TMAccount={mountStudent,restoreStudentRefreshSection,mountParent,onTab,openAccess,rememberExams,refreshAlerts,openActivity};
 })();
 

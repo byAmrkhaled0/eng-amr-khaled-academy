@@ -228,7 +228,7 @@ html[data-theme="dark"] body.tm-visual-system.tm-portal{--bg:#0c1926;--surface:#
 .account-brand-slot:empty{display:none}
 .account-menu-button,.account-profile-button,.account-bell{display:inline-flex;align-items:center;justify-content:center;position:relative;width:38px;height:38px;min-height:38px;padding:8px;border:1px solid var(--border);border-radius:10px;background:var(--surface-2);color:var(--text);cursor:pointer}
 .account-menu-button svg,.account-bell svg{width:20px;height:20px}
-.account-profile-button{background:#ffda74;border-color:#ffda74;color:#132d45;font-weight:900}
+.account-profile-button{background:var(--portal-info-bg);border-color:var(--border);color:var(--portal-info);font-weight:900}
 .account-bell b{position:absolute;top:-5px;right:-5px;min-width:18px;height:18px;padding:0 4px;border:2px solid var(--surface);border-radius:20px;background:#cf2644;color:white;font-size:.58rem;line-height:14px}
 .account-bell b[hidden]{display:none}
 .tm-account-active .student-report-section-v32,.tm-account-active main>.parent-report-section-v29{padding:0!important}
@@ -398,6 +398,15 @@ html[data-theme] body.tm-portal.tm-account-active .account-topbar{position:stick
 .tm-portal .learning-filters{display:grid;grid-template-columns:minmax(110px,.65fr) minmax(0,1fr) minmax(110px,.55fr);gap:10px;margin:12px 0}
 .tm-portal .learning-filters label{display:grid;gap:5px;font-size:.75rem;color:var(--muted);min-width:0}
 .tm-portal .learning-filters :is(input,select){min-width:0;width:100%;min-height:42px;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:9px;padding:8px}
+@media(max-width:700px){
+ .tm-portal .learning-filters{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+ .tm-portal .learning-filters label:has(input[type="search"]){grid-column:1/-1;grid-row:1}
+ .tm-portal .learning-kind-filter{display:grid;grid-template-columns:auto minmax(0,1fr)}
+ .tm-portal .learning-kind-filter select{max-width:none;width:100%}
+ .tm-account-active[data-account="student"] .curriculum-head{gap:10px;padding-bottom:14px;border-bottom:1px solid var(--border)}
+}
+@media(max-width:350px){.tm-portal .learning-filters{grid-template-columns:minmax(0,1fr)}}
+
 .tm-portal .learning-units{display:grid;gap:12px}.tm-portal .learning-unit{min-width:0;border:1px solid var(--border);border-radius:12px;background:var(--surface)}
 .tm-portal .learning-unit>summary{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px;cursor:pointer;color:var(--text)}
 .tm-portal .learning-unit>summary h3{font-size:.95rem;margin:2px 0;overflow-wrap:anywhere}
@@ -432,7 +441,7 @@ html[data-theme] body.tm-portal.tm-account-active .account-topbar{position:stick
 .tm-portal .parent-account-payment>div{display:grid;gap:4px}.tm-portal .parent-account-payment h3{font-size:.9rem;margin:0}
 .tm-portal .parent-account-payment small{display:none}.tm-portal .parent-account-payment b{font-size:.85rem;color:var(--text)}
 .tm-portal .parent-account-warning{margin:0;padding:10px;border:1px solid var(--portal-warn);border-radius:9px;background:var(--portal-warn-bg);color:var(--portal-warn)}
-@media(max-width:430px){.tm-portal .learning-filters{gap:8px;grid-template-columns:minmax(0,1fr)}.tm-portal .learning-unit>summary{padding:10px}.tm-portal .learning-unit-rows{padding:7px}.tm-portal .learning-unit .curriculum-lecture-body p{max-height:none}}
+@media(max-width:430px){.tm-portal .learning-filters{gap:8px}.tm-portal .learning-unit>summary{padding:10px}.tm-portal .learning-unit-rows{padding:7px}.tm-portal .learning-unit .curriculum-lecture-body p{max-height:none}}
 
 
 
@@ -444,7 +453,58 @@ html[data-theme] body.tm-portal.tm-account-active .account-topbar{position:stick
 .tm-account-active[data-account="student"] .continue-learning-card{display:flex!important;align-items:center;gap:12px;text-align:start;padding:14px}
 .tm-account-active[data-account="student"] .continue-learning-card>.iconbox{width:34px;height:34px;flex-shrink:0}
 .tm-account-active[data-account="student"] .continue-learning-card>div{min-width:0;flex:1}
-.tm-account-active[data-account="student"] .student-panel-title{display:flex!important;flex-direction:row!important;align-items:center;justify-content:space-between;gap:10px;margin:0 0 12px;padding:0;min-height:0}
+.tm-account-active[data-account="student"] .student-panel-title{
+ display:flex!important;flex-direction:row!important;align-items:center;justify-content:space-between;
+ gap:12px;margin:0 0 16px;padding:0 0 14px;min-height:0;border-bottom:1px solid var(--border)
+}
+.tm-account-active[data-account="student"] .student-panel-title h3{font-size:clamp(1.05rem,2vw,1.35rem);line-height:1.55;margin:5px 0;color:var(--text)}
+.tm-account-active[data-account="student"] .student-panel-title .kicker{display:inline-flex;align-items:center;gap:6px;padding:5px 9px;border-radius:999px;font-size:.72rem}
+.tm-account-active[data-account="student"] .student-panel-title .kicker svg{width:15px;height:15px}
+.tm-account-active[data-account="student"] .student-panel-title p{font-size:.85rem;line-height:1.8;margin:4px 0;color:var(--muted)}
+.tm-account-active[data-account="student"] .attendance-month-filter{display:grid;gap:5px;min-width:130px;font-size:.78rem;color:var(--muted)}
+.tm-account-active[data-account="student"] .attendance-month-filter select{min-height:44px;width:100%;padding:8px 12px;border:1px solid var(--border);border-radius:11px;background:var(--surface);color:var(--text)}
+.tm-account-active[data-account="student"] .student-tab-panel .portal-empty{
+ display:grid;justify-items:center;align-content:center;gap:8px;min-height:150px;padding:20px 14px;
+ border:1px dashed var(--border);border-radius:16px;background:var(--surface);text-align:center
+}
+.tm-account-active[data-account="student"] .student-tab-panel .portal-empty .iconbox{
+ display:grid;place-items:center;width:48px;height:48px;border-radius:15px;
+ background:var(--portal-info-bg)!important;color:var(--portal-info)!important;box-shadow:none!important
+}
+.tm-account-active[data-account="student"] .student-tab-panel .portal-empty .iconbox svg{width:24px;height:24px}
+.tm-account-active[data-account="student"] .student-tab-panel .portal-empty :is(h3,p){margin:0;max-width:48ch}
+.tm-account-active[data-account="student"] .student-tab-panel .portal-empty p{font-size:.85rem;line-height:1.8;color:var(--muted)}
+.tm-account-active[data-account="student"] .student-tab-panel :is(.small-btn,.btn){min-height:42px;gap:8px}
+.tm-account-active[data-account="student"] .student-tab-panel :is(button,a,select,input):focus-visible{
+ outline:2px solid var(--primary);outline-offset:3px
+}
+.tm-account-active[data-account="student"] .student-tab-panel :is(.homework-metric-pair,.attendance-mini-kpis){
+ display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:12px 0 16px
+}
+.tm-account-active[data-account="student"] .student-tab-panel .attendance-mini-kpis{
+ grid-template-columns:repeat(4,minmax(0,1fr))
+}
+.tm-account-active[data-account="student"] .student-tab-panel .student-metric-tile{
+ display:grid;grid-template-columns:1fr;align-content:start;justify-items:start;gap:5px;
+ min-width:0;min-height:105px;padding:12px!important;border:1px solid var(--border);
+ border-radius:15px;background:var(--surface);text-align:start;color:var(--text)
+}
+.tm-account-active[data-account="student"] .student-metric-tile>[data-icon]{
+ display:grid;place-items:center;width:30px;height:30px;border-radius:9px;
+ background:var(--portal-info-bg);color:var(--portal-info)
+}
+.tm-account-active[data-account="student"] .student-metric-tile>[data-icon] svg{width:18px;height:18px}
+.tm-account-active[data-account="student"] .student-metric-tile>b{font-size:1.22rem;line-height:1.35}
+.tm-account-active[data-account="student"] .student-metric-tile>small{font-size:.73rem;line-height:1.5;color:var(--muted)}
+.tm-account-active[data-account="student"] [data-student-panel="lectures"]:has(#studentCurriculumPanel)>.student-panel-title{display:none!important}
+@media(max-width:700px){
+ .tm-account-active[data-account="student"] .student-panel-title:has(.attendance-month-filter){
+  flex-direction:column!important;align-items:stretch;gap:10px
+ }
+ .tm-account-active[data-account="student"] .attendance-month-filter{grid-template-columns:auto minmax(0,1fr);align-items:center}
+ .tm-account-active[data-account="student"] .student-tab-panel .attendance-mini-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .tm-account-active[data-account="student"] .student-tab-panel .student-metric-tile{min-height:94px}
+}
 .tm-account-active[data-account="student"] .student-panel-title>div{min-width:0}.tm-account-active[data-account="student"] .student-panel-title .badge{flex-shrink:0;font-size:.7rem}
 .tm-account-active[data-account="student"] .student-curriculum{padding:12px!important;margin:0!important}
 .tm-account-active[data-account="student"] .curriculum-head{display:grid!important;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;text-align:start;margin:0 0 10px;padding:0 0 10px;min-height:0}
@@ -528,3 +588,370 @@ body.student-menu-open{overflow:hidden}
  .tm-portal :is(.tm-public-more-list,.tm-nav-more-list) #studentHelpButton.tm-menu-tool .tm-robot-icon svg{width:20px!important;height:20px!important}
  .tm-portal :is(.tm-public-more-list,.tm-nav-more-list) #studentHelpButton.tm-menu-tool .tm-robot-pulse{display:none!important}
 }
+
+/* Assistant character layout follows the shared Techno Minds visual identity. */
+.tm-portal .tm-assistant-heading{display:grid;grid-template-columns:44px minmax(0,1fr);align-items:center;gap:9px;min-width:0}
+.tm-portal .tm-assistant-heading>span:last-child{display:grid;gap:4px;min-width:0}
+.tm-portal .tm-assistant-heading b{font-size:.9rem;letter-spacing:.01em}
+.tm-portal .tm-assistant-heading small{font-size:.7rem;line-height:1.55;color:#d4e5f3;opacity:1}
+.tm-portal .tm-assistant-avatar{display:grid;place-items:center;width:42px;height:42px;flex:0 0 42px;border:1px solid #40cbe6;border-radius:14px;background:linear-gradient(145deg,#145678,#102e4a);overflow:hidden}
+.tm-portal .tm-assistant-avatar img{display:block;width:40px;height:40px;object-fit:contain}
+.tm-portal .tm-assistant-welcome{display:grid;grid-template-columns:40px minmax(0,1fr);align-items:center;gap:9px}
+.tm-portal .tm-assistant-welcome .tm-assistant-avatar{width:38px;height:38px;flex-basis:38px;background:#e7f8fc}
+.tm-portal .tm-assistant-welcome .tm-assistant-avatar img{width:36px;height:36px}
+.tm-portal .tm-assistant-welcome p{margin:0;color:var(--text);font-size:.84rem;line-height:1.8;font-weight:750}
+@media(max-width:700px){.tm-portal .tm-assistant-heading{grid-template-columns:40px minmax(0,1fr);gap:7px}.tm-portal .tm-assistant-heading b{font-size:.82rem}.tm-portal .tm-assistant-heading small{font-size:.66rem}}
+
+/* Student sign-in: branded shell, larger consistent controls, unchanged authentication. */
+.tm-portal .student-page-v32 .student-hero-v32{padding-block:clamp(22px,4vw,48px)}
+.tm-portal .student-page-v32 .parent-hero-grid-v29{grid-template-columns:minmax(0,1fr) minmax(340px,.95fr);align-items:center;gap:clamp(18px,3vw,38px);max-width:1040px;padding:clamp(18px,3.4vw,38px);border:1px solid #1d668c;background:linear-gradient(135deg,#071a31 0%,#0b2a46 56%,#0a3c5a 100%);box-shadow:0 24px 60px rgba(4,26,48,.18);color:#f2f8ff}
+.tm-portal .student-page-v32 .portal-entry-identity{min-width:0}
+.tm-portal .student-page-v32 .portal-brandline{align-items:center;gap:14px;margin-bottom:20px}
+.tm-portal .student-page-v32 .portal-entry-logo{width:64px;height:64px;object-fit:contain;filter:drop-shadow(0 5px 12px rgba(0,0,0,.25))}
+.tm-portal .student-page-v32 .portal-brandline>span{color:#f5faff;font-size:1.18rem;font-weight:900;line-height:1.35}
+.tm-portal .student-page-v32 .portal-brandline small{display:block;margin-top:3px;color:#a8d5e8;font-size:.76rem;letter-spacing:.04em}
+.tm-portal .student-page-v32 .portal-entry-identity>h1{margin:0 0 8px;color:#fff;font-size:clamp(1.7rem,3vw,2.25rem);line-height:1.4}
+.tm-portal .student-page-v32 .portal-entry-identity>p{max-width:42ch;margin:0;color:#d0e3ef;font-size:.94rem;line-height:1.9}
+.tm-portal .student-page-v32 .portal-access-switch{min-width:0;padding:0;border:1px solid rgba(63,205,238,.42);border-radius:19px;background:#f7fbff;box-shadow:0 12px 30px rgba(0,0,0,.15);overflow:hidden}
+.tm-portal .student-page-v32 .portal-access-switch>summary{min-height:48px;padding:12px 16px;border:0;border-bottom:1px solid #d8e6ef;border-radius:0;background:#edf7fc;color:#15364e;font-size:.82rem;font-weight:850}
+.tm-portal .student-page-v32 #studentSearchForm{display:grid;gap:16px;margin:0;padding:clamp(16px,2.5vw,25px);border:0;border-radius:0;background:#f7fbff;color:#12334b;box-shadow:none!important}
+.tm-portal .student-page-v32 .portal-code-field{display:grid;gap:9px;margin:0}
+.tm-portal .student-page-v32 .portal-code-field label{color:#143a55;font-size:.92rem;font-weight:900}
+.tm-portal .student-page-v32 .code-input-wrap{min-height:58px;padding-inline:14px;border:1px solid #b8d2e2;border-radius:14px;background:#fff;box-shadow:0 2px 8px rgba(10,59,91,.05)}
+.tm-portal .student-page-v32 .code-input-wrap:focus-within{border-color:#048fc1;box-shadow:0 0 0 3px rgba(15,174,215,.16)}
+.tm-portal .student-page-v32 .code-input-wrap [data-icon]{display:grid;place-items:center;width:36px;height:36px;border-radius:11px;background:#e8f6fc;color:#05739e}
+.tm-portal .student-page-v32 .code-input-wrap [data-icon] svg{width:21px;height:21px}
+.tm-portal .student-page-v32 #studentQuery{min-width:0;min-height:50px;color:#12334b;font-size:1rem}
+.tm-portal .student-page-v32 .portal-code-field>small{color:#48677c;font-size:.75rem;line-height:1.7}
+.tm-portal .student-page-v32 .student-search-actions-v29{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;margin:0}
+.tm-portal .student-page-v32 .student-search-actions-v29>.btn{display:flex;align-items:center;justify-content:center;gap:11px;min-width:0;min-height:56px;padding:11px 15px;border-radius:14px;font-size:.92rem;font-weight:900}
+.tm-portal .student-page-v32 .student-search-actions-v29>.btn.primary{background:linear-gradient(135deg,#0875b7,#08a8ca);border:1px solid #0875b7;color:#fff;box-shadow:0 7px 16px rgba(0,117,183,.19)}
+.tm-portal .student-page-v32 .student-search-actions-v29>.btn.ghost{background:#eaf5fb!important;border:1px solid #c5ddea!important;color:#124464!important}
+.tm-portal .student-page-v32 .student-search-actions-v29 [data-icon]{display:grid;place-items:center;width:38px;height:38px;border-radius:12px;background:rgba(255,255,255,.18);color:currentColor}
+.tm-portal .student-page-v32 .student-search-actions-v29>.btn.ghost [data-icon]{background:#d7eef9;color:#086a96}
+.tm-portal .student-page-v32 .student-search-actions-v29 [data-icon] svg{width:22px;height:22px}
+.tm-portal .student-page-v32 #studentSearchForm>p{margin:0;color:#49687c;font-size:.73rem;line-height:1.7}
+.tm-portal .student-page-v32 :is(#studentQuery,.student-search-actions-v29 button):focus-visible{outline:3px solid #23c9ed;outline-offset:3px}
+html[data-theme="dark"] .tm-portal .student-page-v32 .portal-access-switch,html[data-theme="dark"] .tm-portal .student-page-v32 #studentSearchForm{background:#11273a;color:#edf4fc}
+html[data-theme="dark"] .tm-portal .student-page-v32 .portal-access-switch>summary{background:#19354b;color:#f1f8ff;border-color:#35546d}
+html[data-theme="dark"] .tm-portal .student-page-v32 .portal-code-field label,html[data-theme="dark"] .tm-portal .student-page-v32 #studentQuery{color:#edf4fc}
+html[data-theme="dark"] .tm-portal .student-page-v32 .code-input-wrap{background:#18344a;border-color:#44647b}
+html[data-theme="dark"] .tm-portal .student-page-v32 .portal-code-field>small,html[data-theme="dark"] .tm-portal .student-page-v32 #studentSearchForm>p{color:#bbcede}
+@media(max-width:700px){.tm-portal .student-page-v32 .student-hero-v32{padding:16px 0 24px}.tm-portal .student-page-v32 .parent-hero-grid-v29{grid-template-columns:minmax(0,1fr);gap:18px;width:calc(100% - 20px);padding:18px;border-radius:20px}.tm-portal .student-page-v32 .portal-brandline{margin-bottom:13px}.tm-portal .student-page-v32 .portal-entry-logo{width:52px;height:52px}.tm-portal .student-page-v32 .portal-entry-identity>h1{font-size:1.65rem}.tm-portal .student-page-v32 .portal-entry-identity>p{font-size:.84rem}.tm-portal .student-page-v32 .portal-access-switch{grid-column:1;width:100%;border-radius:16px}.tm-portal .student-page-v32 #studentSearchForm{padding:16px;gap:13px}.tm-portal .student-page-v32 .student-search-actions-v29>.btn{min-height:54px}}
+
+.tm-portal .student-page-v32 .student-search-actions-v29>.btn.ghost .reference-qr-copy small{color:#4e687b!important;font-size:.72rem;line-height:1.55}
+.tm-portal .student-page-v32 .student-search-actions-v29>.btn.ghost .reference-qr-copy b{color:#153c57!important}
+
+/* Student section pages */
+.tm-account-active[data-account="student"] .student-tab-panel:not([data-student-panel="overview"]) {
+  min-width:0;
+}
+.tm-account-active[data-account="student"] .student-panel-title,
+.tm-account-active[data-account="student"] .curriculum-head {
+  display:flex!important;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:12px;
+  text-align:start;
+}
+.tm-account-active[data-account="student"] .student-panel-title {
+  position:relative;
+  padding:18px!important;
+  margin:0 0 18px!important;
+  border:1px solid var(--border)!important;
+  border-inline-start:4px solid var(--primary)!important;
+  border-radius:16px;
+  background:linear-gradient(115deg,var(--surface),var(--portal-info-bg));
+}
+.tm-account-active[data-account="student"] .student-section-heading-icon {
+  display:grid;
+  place-items:center;
+  width:46px;
+  height:46px;
+  flex:0 0 46px;
+  border-radius:14px;
+  background:#075985;
+  color:#fff;
+  box-shadow:inset 0 1px 0 #ffffff30;
+}
+.tm-account-active[data-account="student"] .student-section-heading-icon svg {
+  width:25px;height:25px;
+}
+.tm-account-active[data-account="student"] .student-section-heading-copy {
+  flex:1 1 180px;
+  min-width:0;
+}
+.tm-account-active[data-account="student"] .student-section-heading-copy .kicker {
+  padding:0!important;
+  border:0!important;
+  background:transparent!important;
+  font-size:.72rem;
+  font-weight:700;
+  color:var(--portal-info)!important;
+}
+.tm-account-active[data-account="student"] .student-section-heading-copy .kicker svg {
+  width:14px;height:14px;
+}
+.tm-account-active[data-account="student"] .student-section-heading-copy h3 {
+  font-size:clamp(1.15rem,2.1vw,1.55rem);
+  line-height:1.55;
+  margin:2px 0;
+  color:var(--text);
+}
+.tm-account-active[data-account="student"] .student-section-heading-copy p {
+  margin:2px 0!important;
+  font-size:.85rem;
+  line-height:1.8;
+  color:var(--muted);
+}
+.tm-account-active[data-account="student"] .student-panel-title>.badge {
+  padding:7px 11px;
+  border-radius:999px;
+  border:1px solid var(--border);
+  background:var(--surface);
+  color:var(--text);
+  font-weight:700;
+}
+.tm-account-active[data-account="student"] .student-tab-panel .student-metric-tile {
+  display:grid;
+  grid-template-columns:38px minmax(0,1fr);
+  grid-template-rows:auto auto;
+  align-content:center;
+  align-items:center;
+  justify-items:start;
+  gap:2px 10px;
+  min-height:76px;
+  border-radius:14px;
+  padding:12px!important;
+}
+.tm-account-active[data-account="student"] .student-metric-tile>[data-icon] {
+  grid-row:1/3;
+  width:38px;height:38px;
+  border-radius:11px;
+}
+.tm-account-active[data-account="student"] .student-metric-tile>b {
+  font-size:1.35rem;
+}
+.tm-account-active[data-account="student"] .student-metric-tile>small {
+  font-size:.76rem;
+}
+.tm-account-active[data-account="student"] .student-tab-panel .portal-empty {
+  min-height:200px;
+  padding:26px 16px;
+  border:1px dashed var(--border);
+  border-radius:18px;
+  background:radial-gradient(ellipse at 50% 0,var(--portal-info-bg),transparent 70%),var(--surface);
+}
+.tm-account-active[data-account="student"] .student-tab-panel .portal-empty .iconbox {
+  width:54px;height:54px;
+  border:1px solid var(--border);
+  border-radius:17px;
+}
+.tm-account-active[data-account="student"] .student-tab-panel .portal-empty h3 {
+  font-size:1.05rem;
+}
+.tm-account-active[data-account="student"] .student-tab-panel .student-record-list {
+  gap:10px;
+}
+.tm-account-active[data-account="student"] .student-tab-panel .student-record-card {
+  padding:14px!important;
+  border-radius:14px!important;
+  border-inline-start:3px solid var(--primary)!important;
+}
+.tm-account-active[data-account="student"] .student-tab-panel .student-record-card h4 {
+  font-size:.98rem;
+}
+.tm-account-active[data-account="student"] .student-tab-panel .assignment-status-section {
+  border:1px solid var(--border);
+  border-radius:16px;
+  padding:14px;
+  background:var(--surface);
+  margin-bottom:12px;
+}
+.tm-account-active[data-account="student"] .assignment-status-section>.student-panel-title {
+  border:0!important;
+  background:none;
+  padding:0 0 10px!important;
+  border-bottom:1px solid var(--border)!important;
+  border-radius:0;
+}
+.tm-account-active[data-account="student"] .student-curriculum {
+  border:1px solid var(--border);
+  border-radius:18px;
+  background:var(--surface);
+}
+.tm-account-active[data-account="student"] .curriculum-head {
+  padding:14px!important;
+  border:1px solid var(--border);
+  border-radius:14px;
+  background:linear-gradient(115deg,var(--surface),var(--portal-info-bg));
+  margin-bottom:14px;
+}
+.tm-account-active[data-account="student"] .curriculum-head>div:first-of-type {
+  flex:1 1 140px;
+}
+.tm-account-active[data-account="student"] .curriculum-head .curriculum-total {
+  border:1px solid var(--border);
+  background:var(--surface);
+  border-radius:12px;
+}
+.tm-account-active[data-account="student"] .curriculum-term-tabs {
+  display:flex;
+  gap:6px;
+  padding:5px;
+  border-radius:12px;
+  background:var(--surface-2);
+}
+.tm-account-active[data-account="student"] .curriculum-term-tabs button {
+  flex:1;
+  min-height:42px;
+  border-radius:9px;
+  border:1px solid transparent;
+  color:var(--text);
+  background:transparent;
+}
+.tm-account-active[data-account="student"] .curriculum-term-tabs button.active {
+  background:#07659e;
+  color:#fff;
+}
+.tm-account-active[data-account="student"] .learning-filters {
+  padding:12px;
+  border:1px solid var(--border);
+  border-radius:14px;
+  background:var(--surface-2);
+  margin:10px 0 16px;
+}
+.tm-account-active[data-account="student"] .learning-unit {
+  border:1px solid var(--border);
+  border-radius:14px;
+  background:var(--surface-2);
+  padding:10px;
+}
+.tm-account-active[data-account="student"] .curriculum-lecture-card {
+  border:1px solid var(--border);
+  border-radius:14px;
+  background:var(--surface);
+  padding:14px;
+}
+@media(max-width:600px) {
+  .tm-account-active[data-account="student"] .student-panel-title,
+  .tm-account-active[data-account="student"] .curriculum-head {
+    padding:12px!important;
+    gap:9px;
+  }
+  .tm-account-active[data-account="student"] .student-section-heading-icon {
+    width:38px;height:38px;flex-basis:38px;border-radius:11px;
+  }
+  .tm-account-active[data-account="student"] .student-section-heading-icon svg {
+    width:21px;height:21px;
+  }
+  .tm-account-active[data-account="student"] .student-section-heading-copy {
+    flex-basis:calc(100% - 50px);
+  }
+  .tm-account-active[data-account="student"] .student-tab-panel .student-metric-tile {
+    grid-template-columns:26px minmax(0,1fr);
+    gap:2px 6px;
+    min-height:72px;
+    padding:8px!important;
+  }
+  .tm-account-active[data-account="student"] .student-metric-tile>[data-icon] {
+    width:26px;height:26px;border-radius:8px;
+  }
+  .tm-account-active[data-account="student"] .student-metric-tile>[data-icon] svg {
+    width:16px;height:16px;
+  }
+  .tm-account-active[data-account="student"] .student-metric-tile>b {font-size:1.1rem}
+  .tm-account-active[data-account="student"] .student-metric-tile>small {font-size:.68rem}
+  .tm-account-active[data-account="student"] .attendance-month-filter {
+    flex:1 1 100%;
+  }
+}
+@media(prefers-reduced-motion:no-preference) {
+  .tm-account-active[data-account="student"] .student-panel-title,
+  .tm-account-active[data-account="student"] .curriculum-lecture-card {
+    transition:border-color .16s ease,box-shadow .16s ease;
+  }
+}
+.tm-account-active[data-account="student"] .student-tab-panel :is(.exam-portal-card,.exam-result-card,.student-assignment-card) {
+  border:1px solid var(--border)!important;
+  border-radius:16px!important;
+  background:var(--surface);
+  padding:16px!important;
+}
+.tm-account-active[data-account="student"] .student-tab-panel :is(.exam-portal-grid,.exam-results-grid,.student-assignment-list) {
+  gap:12px;
+}
+.tm-account-active[data-account="student"] .student-tab-panel :is(.exam-portal-card,.exam-result-card) :is(h3,h4) {
+  color:var(--text);font-size:1.06rem;line-height:1.6;
+}
+.tm-account-active[data-account="student"] .student-tab-panel :is(.exam-portal-card,.exam-result-card) :is(p,small) {
+  color:var(--muted);line-height:1.75;
+}
+.tm-account-active[data-account="student"] .student-tab-panel :is(.exam-portal-card,.student-assignment-card) :is(.btn,.small-btn) {
+  min-height:44px;border-radius:11px;
+}
+.tm-account-active[data-account="student"] .student-tab-panel :is(pre,.code-block) {
+  direction:ltr;text-align:left;max-width:100%;overflow-x:auto;
+  border-radius:12px;
+}
+.tm-account-active[data-account="student"] .student-assignment-card {
+  padding:0!important;overflow:hidden;
+}
+.tm-account-active[data-account="student"] .student-assignment-head {
+  display:grid!important;grid-template-columns:42px minmax(0,1fr) auto 20px;
+  align-items:center;gap:10px;padding:14px!important;cursor:pointer;list-style:none;
+}
+.tm-account-active[data-account="student"] .student-assignment-head::after {
+  content:none!important;display:none!important;
+}
+.tm-account-active[data-account="student"] .student-assignment-head::-webkit-details-marker {display:none}
+.tm-account-active[data-account="student"] .student-assignment-icon {
+  display:grid;place-items:center;width:42px;height:42px;border-radius:12px;
+  color:var(--portal-info);background:var(--portal-info-bg);
+}
+.tm-account-active[data-account="student"] .student-assignment-icon svg {width:23px;height:23px}
+.tm-account-active[data-account="student"] .student-assignment-head h4 {
+  margin:2px 0;font-size:1.05rem;line-height:1.6;color:var(--text);
+}
+.tm-account-active[data-account="student"] .student-assignment-head small {
+  display:block;color:var(--muted);font-size:.76rem;line-height:1.6;
+}
+.tm-account-active[data-account="student"] .student-assignment-chevron {
+  width:20px;height:20px;color:var(--muted);
+}
+.tm-account-active[data-account="student"] .student-assignment-card[open] .student-assignment-chevron {
+  transform:rotate(180deg);
+}
+.tm-account-active[data-account="student"] .student-assignment-body {
+  border-top:1px solid var(--border);padding:16px!important;
+}
+@media(max-width:600px) {
+  .tm-account-active[data-account="student"] .student-assignment-head {
+    grid-template-columns:36px minmax(0,1fr) 20px;gap:5px 9px;padding:12px!important;
+  }
+  .tm-account-active[data-account="student"] .student-assignment-icon {
+    width:36px;height:36px;grid-row:1/3;align-self:start;
+  }
+  .tm-account-active[data-account="student"] .student-assignment-head>.badge {
+    grid-column:2;grid-row:2;justify-self:start;
+  }
+  .tm-account-active[data-account="student"] .student-assignment-chevron {
+    grid-column:3;grid-row:1/3;
+  }
+}
+.account-assistant-trigger {display:none}
+@media(max-width:700px) {
+  .tm-account-active[data-account="student"] .account-assistant-trigger {
+    display:grid;place-items:center;flex:0 0 36px;
+    width:36px;height:36px;padding:5px;border:1px solid var(--border);
+    border-radius:11px;background:var(--portal-info-bg);cursor:pointer;
+  }
+  .account-assistant-trigger img {width:24px;height:24px;object-fit:contain}
+  .tm-account-active[data-account="student"] #studentHelpButton {display:none!important}
+  .account-assistant-trigger[aria-expanded="true"] {outline:2px solid var(--primary);outline-offset:2px}
+}
+
+/* Contextual shortcuts in the existing student overview. */
+.tm-account-active[data-account="student"] .student-section-heading .student-widget-shortcut{border:1px solid var(--border);border-radius:10px;background:var(--surface);color:var(--primary);padding:6px 12px;min-height:44px;font:inherit;font-size:.82rem;font-weight:700;cursor:pointer;white-space:nowrap}
+.tm-account-active[data-account="student"] .student-widget-shortcut:is(:hover,:focus-visible){background:var(--surface-2);outline:2px solid var(--primary);outline-offset:2px}
+.tm-account-active[data-account="student"] .student-tab-panel:focus-visible{outline:2px solid var(--primary);outline-offset:2px}

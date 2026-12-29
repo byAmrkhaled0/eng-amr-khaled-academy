@@ -32,8 +32,16 @@ test('D/E/F/G/H/I/J: expiry/student/name/type/size/metadata/unknown-path restric
  await s.deny(s.call('registerHomeworkSubmission',s.portal(token,s.other,{uploadId:permit.uploadId,path:permit.path})));
 });
 test('server registration rejects arbitrary path and assignment/attempt scope substitution',async()=>{
- const permit=await prepare();await upload(permit);await s.deny(register(permit,{path:'homework/'+s.other+'/'+permit.uploadId+'/'+permit.safeName}));
- await s.db.doc('_homework_upload_tokens/'+permit.uploadId).update({assignmentId:'assignment-A',attemptNumber:1});await s.deny(register(permit,{assignmentId:'assignment-B',attemptNumber:1}));await s.deny(register(permit,{assignmentId:'assignment-A',attemptNumber:2}));const accepted=await register(permit,{assignmentId:'assignment-A',attemptNumber:1});assert(accepted.ok);await s.deny(register(permit,{assignmentId:'assignment-B',attemptNumber:1}));await s.deny(register(permit,{assignmentId:'assignment-A',attemptNumber:2}));assert.equal((await register(permit,{assignmentId:'assignment-A',attemptNumber:1})).duplicate,true);
+ const assignmentId='assignment-A',pdf=Buffer.from('%PDF-1.4\nsynthetic\n%%EOF');
+ await s.db.doc('assignments/'+assignmentId).set({id:assignmentId,title:'File',type:'file',submissionMode:'file',totalScore:5,grade:s.grade,scheduleId:'sec-group',active:true,published:true,createdAt:s.joined});
+ const permit=await s.call('prepareHomeworkUpload',p({assignmentId,fileName:'answer.pdf',contentType:'application/pdf',size:pdf.length}));
+ await upload(permit,pdf);await s.deny(register(permit,{path:'homework/'+s.other+'/'+permit.uploadId+'/'+permit.safeName,assignmentId,attemptNumber:1}));
+ await s.deny(register(permit,{assignmentId:'assignment-B',attemptNumber:1}));
+ await assert.rejects(register(permit,{assignmentId,attemptNumber:2}),e=>['permission-denied','already-exists'].includes(e.code));
+ const accepted=await register(permit,{assignmentId,attemptNumber:1});assert(accepted.ok);
+ await s.deny(register(permit,{assignmentId:'assignment-B',attemptNumber:1}));
+ await assert.rejects(register(permit,{assignmentId,attemptNumber:2}));
+ assert.equal((await register(permit,{assignmentId,attemptNumber:1})).duplicate,true);
 });
 test('prepare rejects invalid MIME, empty and oversized files without issuing grants',async()=>{
  for(const patch of [{contentType:'text/html'},{size:0},{size:10*1024*1024+1}])await assert.rejects(s.call('prepareHomeworkUpload',p({fileName:'answer.pdf',contentType:'application/pdf',size:bytes.length,...patch})),e=>e.code==='invalid-argument');

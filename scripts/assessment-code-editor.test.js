@@ -33,3 +33,13 @@ test('indentation never exceeds the original answer limit or mutates unselected 
 test('code question highlighting keeps malicious question text inert',()=>{
  const f=fixture();try{const prompt=f.w.document.querySelector('[data-assessment-code-prompt]');const value='<script>alert(1)</script>\nprint("hello")';prompt.textContent=value;f.enable();assert.equal(prompt.textContent,value);assert(!prompt.querySelector('script'));assert(prompt.querySelector('.tm-assessment-code-keyword'));}finally{f.close();}
 });
+test('explicit HTML, Python and JavaScript metadata preserves literal code and escapes markup',()=>{
+ const f=fixture();try{
+  const d=f.w.document,values=[['HTML','<div title="x">\n  <script>alert(1)</script>'],['Python','def f():\n    return 1 # note'],['JavaScript','const x = "# literal"; // note']];
+  const prompts=values.map(([lang,value])=>{const el=d.createElement('pre');el.dataset.assessmentCodePrompt='';el.dataset.codeLanguage=lang;el.textContent=value;d.body.append(el);return el;});
+  f.enable();
+  prompts.forEach((el,i)=>{assert.equal(el.textContent,values[i][1]);assert(!el.querySelector('script,div'));assert(el.querySelector('.tm-assessment-code-keyword'));});
+  assert.equal(prompts[2].querySelector('.tm-assessment-code-comment').textContent,'// note');
+  assert.equal(prompts[1].querySelector('.tm-assessment-code-comment').textContent,'# note');
+ }finally{f.close();}
+});

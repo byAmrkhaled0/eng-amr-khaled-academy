@@ -5,7 +5,7 @@ const {buildPaymentDashboard}=require('../functions/lib/payment-dashboard');
 async function uiFor(price){
  const ui=await createAdminDOM(),student={studentCode:'ST123456',name:'طالب الدفع',studentName:'طالب الدفع',grade:'أساسيات برمجة',active:true};
  let reads=0,writes=0,release;
- const dashboard=buildPaymentDashboard({students:[student],summaries:[{studentCode:student.studentCode,course:student.grade,expectedAmount:0,paidAmount:0,month:'سبتمبر',academicYear:'2026/2027'}],todayTransactions:[],prices:{[student.grade]:price},filters:{month:'سبتمبر',academicYear:'2026/2027',grade:'all',status:'all'}});
+ const dashboard=buildPaymentDashboard({students:[student],summaries:[{studentCode:student.studentCode,course:student.grade,expectedAmount:0,paidAmount:0,month:'سبتمبر',academicYear:'2026/2027'}],todayTransactions:[],prices:{[student.grade]:price},modes:price===0?{[student.grade]:'free'}:{},filters:{month:'سبتمبر',academicYear:'2026/2027',grade:'all',status:'all'}});
  ui.run(`adminData.students=${JSON.stringify([student])};adminData.settings={coursePrices:{'أساسيات برمجة':${price}},academicYear:'2026/2027'};`);
  ui.window.MFCloud={ready:true,getPaymentDashboard:async()=>{reads++;return {...dashboard,nextCursor:null,generatedAt:new Date().toISOString()};},createPaymentTransaction:()=>{writes++;return new Promise(r=>release=r);}};
  ui.window.renderPayments();await ui.tick(30);

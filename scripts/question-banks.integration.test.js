@@ -1,4 +1,9 @@
 'use strict';
+function fixturePdf(){
+ const objects=['<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Kids [3 0 R] /Count 1 >>','<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] >>'];
+ let pdf='%PDF-1.7\n',offsets=[0];for(let i=0;i<objects.length;i++){offsets.push(Buffer.byteLength(pdf));pdf+=(i+1)+' 0 obj\n'+objects[i]+'\nendobj\n';}
+ const xref=Buffer.byteLength(pdf);pdf+='xref\n0 4\n0000000000 65535 f \n'+offsets.slice(1).map(n=>String(n).padStart(10,'0')+' 00000 n \n').join('')+'trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n'+xref+'\n%%EOF\n';return Buffer.from(pdf);
+}
 const test=require('node:test'),assert=require('node:assert/strict'),crypto=require('node:crypto');
 if(!process.env.FIRESTORE_EMULATOR_HOST||!process.env.FIREBASE_STORAGE_EMULATOR_HOST||process.env.GCLOUD_PROJECT!=='demo-technominds')throw new Error('Disposable demo emulators required.');
 // Synthetic offline signing credentials: newly allowed historical parent access
@@ -17,7 +22,7 @@ test.before(async()=>{
 });
 test('bank save, retry and audience are server-owned; hidden or archived lessons block resource and file access',async()=>{
  const filePath=`curriculum/${grade}/question_banks/fixture.pdf`;
- await admin.storage().bucket().file(filePath).save(Buffer.from('%PDF-1.7\nfixture'),{metadata:{contentType:'application/pdf'}});
+ await admin.storage().bucket().file(filePath).save(fixturePdf(),{metadata:{contentType:'application/pdf'}});
  await assert.rejects(call('upsertCurriculumEntity',{collection:'question_banks',id:'test-bank',data:bank},null),/تسجيل دخول/);
  await call('upsertCurriculumEntity',{collection:'question_banks',id:'test-bank',data:{...bank,filePath,fileName:'fixture.pdf'}});
  await call('upsertCurriculumEntity',{collection:'question_banks',id:'test-bank',data:{...bank,filePath,fileName:'fixture.pdf'}});

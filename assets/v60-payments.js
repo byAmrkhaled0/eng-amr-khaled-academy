@@ -1,8 +1,9 @@
 (function(){
   'use strict';
 
-  const state={summaries:[],transactions:[],rows:[],totals:null,courses:{},pending:new Set(),intents:new Map(),loading:false,error:'',nextCursor:null,generation:0};
-  let refreshTimer,modalReturnFocus;
+  const state={summaries:[],transactions:[],rows:[],totals:null,courses:{},pending:new Set(),intents:new Map(),loading:false,savingPrices:false,error:'',nextCursor:null,generation:0};
+  const priceEditorSnapshots=new Map();
+  let refreshTimer,modalReturnFocus,priceReview=null;
   const newRequestId=()=>(crypto.randomUUID?.()||Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join(''));
   const number=value=>{const normalized=String(value??'').replace(/[٠-٩]/g,d=>String(d.charCodeAt(0)-1632)).replace(/[۰-۹]/g,d=>String(d.charCodeAt(0)-1776));const parsed=Number(normalized.replace(/[^0-9.-]/g,''));return Number.isFinite(parsed)&&parsed>=0?Math.round((parsed+Number.EPSILON)*100)/100:0;};
   const money=value=>`${new Intl.NumberFormat('ar-EG',{maximumFractionDigits:2}).format(number(value))} ج.م`;
@@ -11,10 +12,40 @@
   const schoolYear=()=>{const selected=window.adminWorkspaceContext?.().academicYear;if(selected)return selected;const now=cairoNowParts(),start=now.month>=7?now.year:now.year-1;return `${start}/${start+1}`;};
   const cairoDate=()=>{const parts=new Intl.DateTimeFormat('en-GB',{timeZone:'Africa/Cairo',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());const get=type=>parts.find(item=>item.type===type)?.value||'';return `${get('year')}-${get('month')}-${get('day')}`;};
   const statusOf=(expected,paid)=>number(paid)<=0?'unpaid':number(expected)>number(paid)?'partial':'paid';
-  const statusLabel=status=>status==='paid'?'مدفوع بالكامل':status==='partial'?'دفع جزئي':'لم يدفع';
-  const statusClass=status=>status==='paid'?'good':status==='partial'?'warn':'danger';
+  const statusLabel=status=>({review:'مراجعة مطلوبة',paid:'مدفوع بالكامل',partial:'دفع جزئي',exempt:'معفى',free:'مجاني'}[status]||'لم يدفع');
+  const statusClass=status=>['paid','exempt','free'].includes(status)?'good':status==='partial'?'warn':'danger';
   const coursePrices=()=>adminData?.settings?.coursePrices&&typeof adminData.settings.coursePrices==='object'?adminData.settings.coursePrices:{};
-  const coursePrice=student=>{const prices=coursePrices(),key=Object.keys(prices).find(name=>adminSameAcademic(name,student?.grade));return number(prices[key??String(student?.grade||'')]);};
+  function parsePrice(value){
+    if(typeof value!=='number'&&typeof value!=='string')return null;
+    const raw=String(value).trim().replace(/[٠-٩]/g,d=>String(d.charCodeAt(0)-1632)).replace(/[۰-۹]/g,d=>String(d.charCodeAt(0)-1776)).replace(/٫/g,'.');
+    if(!/^\d+(?:\.\d{1,2})?$/.test(raw))return null;
+    const amount=Number(raw);return Number.isFinite(amount)&&amount<=1000000?Math.round(amount*100)/100:null;
+  }
+  function priceSnapshot(course,prices=coursePrices(),modes=adminData?.settings?.coursePriceModes){
+    const entries=map=>Object.entries(map||{}).filter(([key])=>adminSameAcademic(key,course)).sort(([a],[b])=>a<b?-1:a>b?1:0);
+    return {prices:entries(prices),modes:entries(modes)};
+  }
+  function immutablePriceSnapshot(value){
+    const freeze=item=>{if(item&&typeof item==='object'){Object.values(item).forEach(freeze);Object.freeze(item);}return item;};
+    return freeze(JSON.parse(JSON.stringify(value)));
+  }
+  function displayedPrice(snapshot){
+    const values=snapshot.prices.map(([,v])=>parsePrice(v));
+    if(!values.length)return {value:'',free:false,reason:'السعر غير محدد'};
+    if(values.some(v=>v===null)||new Set(values).size!==1)return {value:'',free:false,reason:'راجع الأسعار المتعارضة أو غير الصالحة'};
+    const free=values[0]===0&&snapshot.modes.length>0&&snapshot.modes.every(([,v])=>v==='free');
+    return {value:String(values[0]),free,reason:values[0]===0&&!free?'الصفر غير مؤكد كمجاني':''};
+  }
+  function lockedSummary(summary){
+    if(!summary)return false;
+    const recorded=value=>value!==null&&value!==undefined&&value!==''&&(!Number.isFinite(Number(value))||Number(value)!==0);
+    return ['expectedAmount','paidAmount','transactionCount','activeTransactionCount'].some(key=>recorded(summary[key]))||
+      summary.locked===true||summary.financialLocked===true||summary.exempt===true||summary.isExempt===true||['paid','partial','exempt','exempted','waived','free'].includes(String(summary.status||'').trim().toLowerCase());
+  }
+  function priceField(grade){
+    const snapshot=priceSnapshot(grade),shown=displayedPrice(snapshot);priceEditorSnapshots.set(grade,snapshot);
+    return `<div><label><span>${safe(grade)}</span><div><input type="text" inputmode="decimal" data-course-price="${safe(grade)}" value="${safe(shown.value)}" aria-label="سعر ${safe(grade)}"><small>جنيه</small></div></label><label><input type="checkbox" data-course-free="${safe(grade)}" ${shown.free?'checked':''}> مسار مجاني صراحةً</label><small data-course-price-reason="${safe(grade)}">${safe(shown.reason)}</small></div>`;
+  }
   const transactionDate=row=>String(row?.paymentDate||'');
   const safeId=value=>String(value||'').replace(/[^A-Za-z0-9_-]/g,'');
   const spreadsheetSafe=value=>{const text=String(value??'');return /^[=+\-@]/.test(text)?`'${text}`:text;};
@@ -50,7 +81,7 @@
   }
   function paymentDueDetails(row,snapshot=reminderSnapshot()){
     const loaded=snapshot.students.get(String(stCode(row.student||{}))),student={...(loaded||{}),...(row.student||{})},monthKey=paymentMonthKey(row),expected=number(row.expected),paid=number(row.paid),remaining=number(row.remaining??Math.max(0,expected-paid));
-    const exempt=['exempt','waived','free'].includes(String(row.status||row.summary?.status||''))||expected===0&&row.priceConfigured===true;
+    const exempt=['exempt','waived','free'].includes(String(row.summary?.status||row.status||''))||expected===0&&row.priceState==='free';
     const paidInFull=!exempt&&expected>0&&(row.status==='paid'||remaining<=0);
     const requiresPayment=!exempt&&expected>0,overdue=requiresPayment&&!paidInFull&&!!monthKey&&cairoDate()>`${monthKey}-10`;
     const phone=reminderPhone(student),code=String(stCode(student)||''),id=code&&monthKey?`payment-reminder:${code}:${monthKey}`:'';
@@ -59,7 +90,7 @@
     if(!validRecord)storageError='حالة التنبيه المحفوظة غير صالحة؛ راجع سجل الجهاز.';
     const unpaid=paid<=0&&(!row.status||row.status==='unpaid'),active=student.active!==false;
     const eligible=active&&overdue&&unpaid&&!!phone&&!!id&&!storageError&&record?.status!=='sent';
-    const label=exempt?'معفى / غير مستحق':paidInFull?'مدفوع':!requiresPayment?'السعر غير محدد':!monthKey?'فترة الدفع غير محددة':overdue?'متأخر في الدفع':'مستحق حتى يوم 10';
+    const label=row.status==='review'?'السجل يحتاج مراجعة مالية':exempt?'معفى / غير مستحق':paidInFull?'مدفوع':!requiresPayment?'السعر غير محدد':!monthKey?'فترة الدفع غير محددة':overdue?'متأخر في الدفع':'مستحق حتى يوم 10';
     return {id,code,monthKey,phone,record,eligible,overdue,active,unpaid,exempt,paidInFull,requiresPayment,label,storageError};
   }
   function paymentReminderMessage(row){return `أهلاً ${row.student?.name||row.student?.studentName||'طالبنا'} 👋\n\nتذكير من TECHNO MINDS بخصوص اشتراك شهر ${row.month}.\n\nآخر موعد للدفع كان يوم 10، والاشتراك ما زال غير مسجل كمدفوع حتى الآن.\n\nبرجاء إتمام الدفع في أقرب وقت، ولو تم الدفع بالفعل تجاهل الرسالة.\n\nشكراً ليك 💙\nTECHNO MINDS`;}
@@ -126,9 +157,12 @@
 
   function paymentCard(row,snapshot){
     const code=stCode(row.student),pending=state.pending.has(code),rowCourse=row.summary?.course||row.student.grade||'-';
-    const missingPrice=number(row.expected)<=0&&row.priceConfigured!==true,alreadyPaid=!missingPrice&&number(row.remaining)<=0;
-    const due=paymentDueDetails(row,snapshot),buttonLabel=pending?'جارٍ الحفظ…':missingPrice?'حدد السعر أولًا':due.exempt?'غير مستحق':alreadyPaid?'تم الدفع':'تم الدفع';
-    return `<article data-payment-key="${safe(row.key)}" class="monthly-payment-card quick-payment-card payment-compact-row ${pending?'is-saving':''}"><div class="monthly-payment-main"><span class="student-avatar">${safe(String(row.student.name||'ط').charAt(0))}</span><div><b>${safe(row.student.name)}</b><small>${safe(code)} · ${safe(rowCourse)}</small></div></div><dl class="payment-row-amounts"><div><dt>المطلوب</dt><dd>${safe(money(row.expected))}</dd></div><div><dt>المدفوع</dt><dd>${safe(money(row.paid))}</dd></div><div><dt>المتبقي</dt><dd>${safe(money(row.remaining))}</dd></div></dl><span class="badge ${pending?'warn':missingPrice?'warn':statusClass(row.status)}" role="status">${pending?'جارٍ الحفظ…':missingPrice?'السعر غير محدد':due.exempt?'معفى / غير مستحق':statusLabel(row.status)}</span><div class="payment-row-actions"><button class="btn primary quick-paid-button" type="button" ${pending||alreadyPaid?'disabled':''} ${renderActionAttrs("markStudentPaid",[String((code)??''),String((row.month)??''),String((row.academicYear)??''),String((rowCourse)??'')])}>${buttonLabel}</button><div class="payment-history-actions"><button class="small-btn" type="button" ${renderActionAttrs("openMonthlyPaymentForm",[String((code)??''),String((row.month)??''),String((row.academicYear)??''),"",String((rowCourse)??'')])} ${pending||alreadyPaid||missingPrice?'disabled':''}>دفع جزئي</button><button class="small-btn" type="button" aria-expanded="false" onclick="togglePaymentHistory(this)">سجل الدفعات</button></div></div><div class="payment-history-shell" hidden></div>${reminderMarkup(row,snapshot)}${missingPrice?'<small class="payment-price-warning">اضغط الزر لتحديد سعر هذا الصف</small>':''}</article>`;
+    const confirmedFree=row.priceState==='free'||['exempt','free'].includes(row.status);
+    const needsReview=row.status==='review';
+    const missingPrice=!needsReview&&number(row.expected)<=0&&!confirmedFree,alreadyPaid=needsReview||!missingPrice&&(['paid','exempt','free'].includes(row.status)||number(row.remaining)<=0||row.status==='partial'&&number(row.paid)<=0);
+    const priceReason=({'ambiguous-period':'فيه سجلات متكررة أو غير واضحة لنفس الفترة. راجعها يدويًا.', 'inconsistent-balance':'الرصيد التاريخي غير متطابق. راجع السجل يدويًا.', 'invalid-balance':'الرصيد التاريخي غير صالح. راجع السجل يدويًا.', 'incomplete-period':'تعذر التحقق من كل سجلات الفترة.',conflict:'فيه أسعار متعارضة لنفس المسار. راجع إعدادات الأسعار.',invalid:'السعر المحفوظ غير صالح. راجع إعدادات الأسعار.', 'unconfirmed-zero':'السعر صفر ولم يتم تأكيد أن المسار مجاني.', 'historical-locked':'السجل الشهري مقفل بسبب نشاط مالي سابق. راجع سجل الدفعات.'})[row.priceState]||'السعر غير محدد. أضف السعر من إعدادات المسارات.';
+    const due=paymentDueDetails(row,snapshot),buttonLabel=pending?'جارٍ الحفظ…':needsReview?'مراجعة مطلوبة':missingPrice?'حدد السعر أولًا':due.exempt?'غير مستحق':alreadyPaid?'تم الدفع':'تم الدفع';
+    return `<article data-payment-key="${safe(row.key)}" class="monthly-payment-card quick-payment-card payment-compact-row ${pending?'is-saving':''}"><div class="monthly-payment-main"><span class="student-avatar">${safe(String(row.student.name||'ط').charAt(0))}</span><div><b>${safe(row.student.name)}</b><small>${safe(code)} · ${safe(rowCourse)}</small></div></div><dl class="payment-row-amounts"><div><dt>المطلوب</dt><dd>${needsReview||missingPrice?'—':safe(money(row.expected))}</dd></div><div><dt>المدفوع</dt><dd>${needsReview||missingPrice?'—':safe(money(row.paid))}</dd></div><div><dt>المتبقي</dt><dd>${needsReview||missingPrice?'—':safe(money(row.remaining))}</dd></div></dl><span class="badge ${pending||needsReview||missingPrice?'warn':statusClass(row.status)}" role="status">${pending?'جارٍ الحفظ…':needsReview?'مراجعة مطلوبة':missingPrice?'السعر غير محدد':due.exempt?'معفى / غير مستحق':statusLabel(row.status)}</span><div class="payment-row-actions"><button class="btn primary quick-paid-button" type="button" ${pending||alreadyPaid?'disabled':''} ${renderActionAttrs("markStudentPaid",[String((code)??''),String((row.month)??''),String((row.academicYear)??''),String((rowCourse)??'')])}>${buttonLabel}</button><div class="payment-history-actions"><button class="small-btn" type="button" ${renderActionAttrs("openMonthlyPaymentForm",[String((code)??''),String((row.month)??''),String((row.academicYear)??''),"",String((rowCourse)??'')])} ${pending||alreadyPaid||missingPrice?'disabled':''}>دفع جزئي</button><button class="small-btn" type="button" aria-expanded="false" onclick="togglePaymentHistory(this)">سجل الدفعات</button></div></div><div class="payment-history-shell" hidden></div>${reminderMarkup(row,snapshot)}${missingPrice||needsReview?`<small class="payment-price-warning" role="alert">${safe(priceReason)}</small>`:''}</article>`;
   }
 
   function focusCoursePrice(course){
@@ -141,11 +175,12 @@
   function updateDashboard(){
     const snapshot=reminderSnapshot(),visibleRows=state.rows.filter(row=>reminderMatches(row,snapshot));
     const t=state.totals,unknown=state.loading&&!t?'جارٍ التحميل…':state.error?'تعذر التحميل':'—';
-    const values={paymentToday:t?money(t.today):unknown,paymentCollected:t?money(t.collected):unknown,paymentExpected:t?money(t.expected):unknown,paymentRemaining:t?money(t.remaining):unknown,paymentPaidCount:t?.paid??'—',paymentPartialCount:t?.partial??'—',paymentUnpaidCount:t?.unpaid??'—'};
+    const amount=value=>value==null?'غير مكتمل':money(value);
+    const values={paymentToday:t?amount(t.today):unknown,paymentCollected:t?(t.incomplete?money(t.knownCollected)+' (مجموع معروف)':amount(t.collected)):unknown,paymentExpected:t?amount(t.expected):unknown,paymentRemaining:t?amount(t.remaining):unknown,paymentPaidCount:t?.paid??'—',paymentPartialCount:t?.partial??'—',paymentUnpaidCount:t?.unpaid??'—'};
     Object.entries(values).forEach(([id,value])=>{const el=document.getElementById(id);if(el)el.textContent=value;});
-    const courses=document.getElementById('paymentCourseTotals');if(courses)courses.innerHTML=Object.entries(state.courses).map(([name,t])=>`<article><span>${safe(name)}</span><b>${safe(money(t.paid))}</b><small>من ${safe(money(t.expected))}</small></article>`).join('');
+    const courses=document.getElementById('paymentCourseTotals');if(courses)courses.innerHTML=Object.entries(state.courses).map(([name,t])=>`<article><span>${safe(name)}</span><b>${safe(t.incomplete?money(t.knownPaid)+' (مجموع معروف)':amount(t.paid))}</b><small>من ${safe(amount(t.expected))}</small></article>`).join('');
     const box=document.getElementById('paymentRows');if(box)box.innerHTML=state.error?`<p role="alert">${safe(state.error)}</p><button type="button" class="btn" onclick="refreshPaymentDashboard()">إعادة المحاولة</button>`:visibleRows.map(row=>paymentCard(row,snapshot)).join('')+(state.loading?'<p role="status">جارٍ تحميل المدفوعات…</p>':state.nextCursor?'<button type="button" class="btn ghost" onclick="loadMorePayments()">المزيد من الطلاب</button>':visibleRows.length?'':'<p>لا توجد نتائج مطابقة ضمن البيانات المحمّلة؛ يمكن تحميل المزيد من الطلاب عند توفر صفحة أخرى.</p>');
-    const note=document.querySelector('.payment-filter-note');if(note)note.textContent=state.generatedAt?`الإجماليات لكل النتائج المطابقة، والقائمة على صفحات. آخر تحديث ${new Date(state.generatedAt).toLocaleTimeString('ar-EG')}؛ قد يتأخر تحديث جهاز آخر حتى 15 ثانية.`:'جارٍ تحميل ملخص الفترة من الخادم؛ لم تُحدد حالة الدفع بعد.';
+    const note=document.querySelector('.payment-filter-note');if(note)note.textContent=t?.incomplete?`الإجماليات غير مكتملة. سجلات تحتاج مراجعة: ${t.reviewCount}، مبالغ غير معروفة: ${t.unknownCount}، إيصالات غير صالحة: ${t.receiptReviewCount}. المجموع المعروف يشمل الإيصالات النشطة المؤكدة دون تقدير الأرصدة المجهولة.`:state.generatedAt?`الإجماليات لكل النتائج المطابقة، والقائمة على صفحات. آخر تحديث ${new Date(state.generatedAt).toLocaleTimeString('ar-EG')}؛ قد يتأخر تحديث جهاز آخر حتى 15 ثانية.`:'جارٍ تحميل ملخص الفترة من الخادم؛ لم تُحدد حالة الدفع بعد.';
   }
   function applyPaymentResult(row,result,paymentDate){
     if(!row||!result)return;
@@ -153,32 +188,34 @@
     row.expected=number(result.expectedAmount??row.expected);row.paid=number(result.paidAmount??row.paid);row.remaining=number(result.remainingAmount??Math.max(0,row.expected-row.paid));row.status=result.status||statusOf(row.expected,row.paid);
     row.summary={...(row.summary||{}),studentCode:row.student.studentCode,course:row.summary?.course||row.student.grade,month:row.month,academicYear:row.academicYear,expectedAmount:row.expected,paidAmount:row.paid,remainingAmount:row.remaining,status:row.status,lastPaymentDate:Object.hasOwn(result,'lastPaymentDate')?result.lastPaymentDate:paymentDate||row.summary?.lastPaymentDate||''};
     const summaryIndex=state.summaries.findIndex(item=>item&&item.studentCode===row.student.studentCode&&item.month===row.month&&item.academicYear===row.academicYear&&adminSameAcademic(item.course,row.summary.course));if(summaryIndex>=0)state.summaries[summaryIndex]=row.summary;else state.summaries.push(row.summary);
-    if(state.totals){state.totals.expected=number(state.totals.expected)+row.expected-before.expected;state.totals.collected=number(state.totals.collected)+row.paid-before.paid;state.totals.remaining=number(state.totals.remaining)+row.remaining-before.remaining;if(before.status!==row.status){state.totals[before.status]=Math.max(0,Number(state.totals[before.status]||0)-1);state.totals[row.status]=Number(state.totals[row.status]||0)+1;}if(paymentDate===cairoDate())state.totals.today=number(state.totals.today)+row.paid-before.paid;}
-    const courseName=row.summary.course,courseKey=Object.keys(state.courses).find(name=>adminSameAcademic(name,courseName))||courseName,courseTotals=state.courses[courseKey];if(courseTotals){courseTotals.expected=number(courseTotals.expected)+row.expected-before.expected;courseTotals.paid=number(courseTotals.paid)+row.paid-before.paid;}
+    if(state.totals&&!state.totals.incomplete){state.totals.expected=number(state.totals.expected)+row.expected-before.expected;state.totals.collected=number(state.totals.collected)+row.paid-before.paid;state.totals.remaining=number(state.totals.remaining)+row.remaining-before.remaining;if(before.status!==row.status){state.totals[before.status]=Math.max(0,Number(state.totals[before.status]||0)-1);state.totals[row.status]=Number(state.totals[row.status]||0)+1;}if(paymentDate===cairoDate())state.totals.today=number(state.totals.today)+row.paid-before.paid;}
+    const courseName=row.summary.course,courseKey=Object.keys(state.courses).find(name=>adminSameAcademic(name,courseName))||courseName,courseTotals=state.courses[courseKey];if(courseTotals&&!courseTotals.incomplete){courseTotals.expected=number(courseTotals.expected)+row.expected-before.expected;courseTotals.paid=number(courseTotals.paid)+row.paid-before.paid;}
     state.generatedAt=new Date().toISOString();
   }
   function applySavedCoursePrices(){
     for(const row of state.rows){
-      if(row.summary&&(number(row.summary.expectedAmount)>0||number(row.summary.paidAmount)>0||number(row.summary.transactionCount)>0||number(row.summary.activeTransactionCount)>0))continue;
-      const beforeExpected=number(row.expected),beforeRemaining=number(row.remaining),expected=coursePrice({grade:row.summary?.course||row.student.grade});
-      row.priceConfigured=Object.keys(coursePrices()).some(name=>adminSameAcademic(name,row.summary?.course||row.student.grade));
-      row.expected=expected;row.remaining=Math.max(0,expected-number(row.paid));row.status=statusOf(row.expected,row.paid);
-      if(state.totals){state.totals.expected=number(state.totals.expected)+expected-beforeExpected;state.totals.remaining=number(state.totals.remaining)+row.remaining-beforeRemaining;}
-      const courseName=row.student.grade,courseKey=Object.keys(state.courses).find(name=>adminSameAcademic(name,courseName))||courseName;if(state.courses[courseKey])state.courses[courseKey].expected=number(state.courses[courseKey].expected)+expected-beforeExpected;
+      if(row.status==='review'||lockedSummary(row.summary))continue;
+      const beforeExpected=number(row.expected),beforeRemaining=number(row.remaining),price=displayedPrice(priceSnapshot(row.summary?.course||row.student.grade));
+      const expected=price.value===''?0:number(price.value);
+      row.priceConfigured=expected>0||price.free;row.priceState=price.free?'free':expected>0?'priced':'unconfigured';
+      row.expected=expected;row.remaining=Math.max(0,expected-number(row.paid));row.status=price.free?'free':statusOf(row.expected,row.paid);
+      if(state.totals&&!state.totals.incomplete){state.totals.expected=number(state.totals.expected)+expected-beforeExpected;state.totals.remaining=number(state.totals.remaining)+row.remaining-beforeRemaining;}
+      const courseName=row.student.grade,courseKey=Object.keys(state.courses).find(name=>adminSameAcademic(name,courseName))||courseName;if(state.courses[courseKey]&&!state.courses[courseKey].incomplete)state.courses[courseKey].expected=number(state.courses[courseKey].expected)+expected-beforeExpected;
     }
     state.generatedAt=new Date().toISOString();updateDashboard();
   }
   function scheduleDashboardRefresh(){clearTimeout(refreshTimer);refreshTimer=setTimeout(()=>loadDashboard({background:true}),15000);}
-  async function loadDashboard({append=false,force=false,background=false}={}){
+  async function loadDashboard({append=false,force=false,background=false,refreshToken=''}={}){
+    if(state.savingPrices)return;
     if(append&&state.loading)return;
     const generation=++state.generation;state.loading=true;state.error='';
     if(!append&&!background){state.rows=[];state.totals=null;state.courses={};state.summaries=[];}updateDashboard();
-    try{const result=await window.MFCloud.getPaymentDashboard({...filters(),cursor:append?state.nextCursor:null,force});if(generation!==state.generation)return;
+    try{const result=await window.MFCloud.getPaymentDashboard({...filters(),cursor:append?state.nextCursor:null,force,refreshToken});if(generation!==state.generation)return;
       state.rows=append?[...state.rows,...result.rows]:result.rows;state.summaries=state.rows.map(row=>row.summary).filter(Boolean);state.totals=result.totals;state.courses=result.courses;state.nextCursor=result.nextCursor;state.generatedAt=result.generatedAt;
     }catch(error){if(generation===state.generation)state.error=adminActionErrorMessage(error,'تعذر تحميل المدفوعات؛ الحالة غير معروفة.');}
     finally{if(generation===state.generation){state.loading=false;updateDashboard();}}
   }
-  function startListeners(){loadDashboard();}
+  function startListeners(){loadDashboard({force:true,refreshToken:newRequestId()});}
   window.stopMonthlyPaymentListeners=function(){clearTimeout(refreshTimer);state.generation++;state.rows=[];state.totals=null;state.transactions=[];};
   window.refreshPaymentRows=function(){clearTimeout(refreshTimer);state.loading=true;state.rows=[];state.totals=null;updateDashboard();refreshTimer=setTimeout(()=>loadDashboard(),180);};
   window.refreshPaymentDashboard=()=>loadDashboard({force:true});
@@ -193,8 +230,12 @@
 
   window.markStudentPaid=async function(code,month=currentMonth(),academicYear=schoolYear(),course=''){
     const row=state.rows.find(r=>r.student.studentCode===code&&r.month===month&&r.academicYear===academicYear&&(!course||adminSameAcademic(r.summary?.course||r.student.grade,course)));
-    if(!row||state.loading)return aToast('انتظر تأكيد تحميل ملخص الفترة.');if(state.pending.has(code))return;
-    if(number(row.expected)<=0){if(row.priceConfigured===true)return aToast('لا توجد دفعة مطلوبة لهذا الكورس والشهر');return focusCoursePrice(course||row.student.grade);}
+    if(!row||state.loading||state.savingPrices||state.error)return aToast('انتظر تأكيد تحميل ملخص الفترة.');if(state.pending.has(code))return;
+    if(number(row.expected)<=0){
+      if(row.priceState==='free')return aToast('لا توجد دفعة مطلوبة للمسار المجاني المؤكد.');
+      if(row.priceState==='historical-locked')return aToast('السجل الشهري مقفل وله نشاط مالي سابق؛ راجع السجل المالي.');
+      return focusCoursePrice(course||row.student.grade);
+    }
     if(number(row.remaining)<=0)return aToast('الدفعة مسجلة بالكامل بالفعل');
     const key=JSON.stringify([code,month,academicYear,course||row.student.grade]);
     const payload=state.intents.get(key)||{studentCode:code,month,academicYear,course:course||row.student.grade,expectedAmount:row.expected,amount:row.remaining,paymentDate:cairoDate(),paymentMethod:'cash',notes:'تم الدفع من كارت الطالب',requestId:newRequestId()};
@@ -205,6 +246,7 @@
   };
 
   window.openMonthlyPaymentForm=function(code,month=currentMonth(),academicYear=schoolYear(),transactionId='',course=''){
+    if(state.loading||state.savingPrices||state.error)return aToast('انتظر تأكيد تحميل كشف الدفع.');
     const student=state.rows.find(row=>row.student.studentCode===String(code))?.student;if(!student)return aToast('انتظر تحميل الطالب.');
     const transaction=transactionId?state.transactions.find(item=>String(item.id)===String(transactionId)):null;
     const summary=state.summaries.find(row=>row.studentCode===String(code)&&row.month===month&&row.academicYear===academicYear&&adminSameAcademic(row.course,course||student.grade)),period=state.rows.find(row=>row.student.studentCode===String(code)&&row.month===month&&row.academicYear===academicYear&&adminSameAcademic(row.summary?.course||row.student.grade,course||student.grade)),expected=number(period?.expected??summary?.expectedAmount),remaining=Math.max(0,expected-number(summary?.paidAmount));
@@ -237,12 +279,112 @@
 
   window.runLegacyPaymentMigration=async function(){if(typeof currentStaff!=='undefined'&&currentStaff?.role!=='admin')return aToast('ترحيل البيانات القديمة متاح للمدير فقط');if(!confirm('سيتم إنشاء نسخة احتياطية سحابية أولًا ثم نسخ paid/paymentAmount إلى السجل الشهري دون حذف البيانات القديمة. متابعة؟'))return;const button=document.getElementById('legacyPaymentMigrationButton');if(button)button.disabled=true;try{const result=await window.MFCloud.migrateLegacyPayments();aToast(`تم ترحيل ${result.migrated||0} سجل، وتخطي ${result.skipped||0} مكرر`);}catch(error){aToast(adminActionErrorMessage(error,'تعذر ترحيل المدفوعات القديمة.'));}finally{if(button)button.disabled=false;}};
 
-  window.saveCoursePrices=async function(){const button=document.getElementById('saveCoursePricesButton');if(button?.disabled)return;const previous={...(adminData.settings?.coursePrices||{})},next={};document.querySelectorAll('[data-course-price]').forEach(input=>{next[input.dataset.coursePrice]=number(input.value);});adminData.settings={...(adminData.settings||{}),coursePrices:next};try{button.disabled=true;button.classList.add('is-loading');await window.MFCloud.saveSettings(adminData.settings);saveData(adminData);applySavedCoursePrices();const editor=document.querySelector('.course-price-editor'),activeGrades=[...new Set((adminData.students||[]).filter(row=>row.active!==false).map(row=>row.grade).filter(Boolean))],missing=activeGrades.filter(grade=>!Object.keys(next).some(key=>adminSameAcademic(key,grade)));if(editor&&!missing.length)editor.open=false;const stateBox=document.getElementById('coursePriceSavedState');if(stateBox)stateBox.textContent=missing.length?`تم الحفظ؛ ما زال ${missing.length} مسار نشط بلا سعر.`:'تم حفظ الأسعار. أي ضغطة «تم الدفع» ستستخدم السعر المحفوظ تلقائيًا.';aToast('تم حفظ الأسعار وتحديث كروت الدفع');scheduleDashboardRefresh();}catch(error){adminData.settings={...(adminData.settings||{}),coursePrices:previous};saveData(adminData);applySavedCoursePrices();aToast(adminActionErrorMessage(error,'تعذر حفظ الأسعار.'));}finally{button.disabled=false;button.classList.remove('is-loading');}};
+  function showPriceReviewButton(){
+    const status=document.getElementById('coursePriceSavedState');if(!status||!priceReview)return;
+    const review=priceReview;
+    let button=document.getElementById('coursePriceReviewButton');
+    if(!button){button=document.createElement('button');button.type='button';button.id='coursePriceReviewButton';button.className='btn ghost';status.after(button);}
+    status.textContent=priceReview.message;
+    let details=document.getElementById('coursePriceReviewDetails');
+    if(!details){details=document.createElement('ul');details.id='coursePriceReviewDetails';button.before(details);}
+    details.replaceChildren();
+    details.hidden=!review.ready;
+    if(review.ready)for(const {course,snapshot} of review.entries){
+      const item=document.createElement('li');
+      const describe=entries=>entries.length?entries.map(([key,value])=>key+' = '+JSON.stringify(value)).join(' · '):'غير محدد';
+      item.textContent=course+' — الأسعار: '+describe(snapshot.prices)+' — حالة التسعير: '+describe(snapshot.modes);
+      details.append(item);
+    }
+    button.hidden=false;button.textContent=priceReview.ready?'اعتماد الأسعار الحالية بعد المراجعة':'إعادة تحميل الأسعار للمراجعة';
+    button.onclick=async()=>{
+      if(priceReview!==review||button.disabled)return;
+      if(!review.ready){await refreshPriceReview();return;}
+      if(!confirm('هل راجعت الأسعار الحالية المعروضة وتريد اعتمادها كأساس للحفظ؟'))return;
+      if(priceReview!==review||!review.ready)return;
+      for(const {course,snapshot} of review.entries){
+        const previous=displayedPrice(priceEditorSnapshots.get(course)||{prices:[],modes:[]});
+        const input=[...document.querySelectorAll('[data-course-price]')].find(el=>el.dataset.coursePrice===course);
+        const free=[...document.querySelectorAll('[data-course-free]')].find(el=>el.dataset.courseFree===course);
+        const edited=Boolean(input&&(input.value.trim()!==previous.value||Boolean(free?.checked)!==previous.free));
+        const shown=displayedPrice(snapshot);
+        priceEditorSnapshots.set(course,snapshot);
+        if(!review.dirty.has(course)&&!edited){if(input)input.value=shown.value;if(free)free.checked=shown.free;}
+      }
+      priceReview=null;button.hidden=true;details.remove();status.textContent='تمت مراجعة الأسعار الحالية. راجع القيم المدخلة ثم اضغط حفظ الأسعار.';
+    };
+  }
+  async function refreshPriceReview(){
+    if(!priceReview)return;
+    const review=priceReview,button=document.getElementById('coursePriceReviewButton');if(button)button.disabled=true;
+    try{
+      const result=await window.MFCloud.getCoursePricesSnapshot();
+      if(priceReview!==review)return;
+      if(!result?.coursePrices||!result?.coursePriceModes)throw new Error('Missing pricing snapshot');
+      const entries=[];
+      for(const course of GRADES){
+        const snapshot=priceSnapshot(course,result.coursePrices,result.coursePriceModes);
+        const previous=priceEditorSnapshots.get(course)||{prices:[],modes:[]};
+        if(review.dirty.has(course)||JSON.stringify(snapshot)!==JSON.stringify(previous)){
+          entries.push(immutablePriceSnapshot({course,snapshot}));
+        }
+      }
+      review.entries=Object.freeze(entries);
+      adminData.settings={...(adminData.settings||{}),coursePrices:result.coursePrices,coursePriceModes:result.coursePriceModes};
+      review.ready=true;
+      review.message='تعذر تأكيد الحفظ. راجع أسعار الخادم المعروضة قبل اعتمادها. قد يكون الطلب السابق حُفظ بالفعل.';
+    }catch(_){if(priceReview===review){review.ready=false;review.entries=undefined;review.message='تعذر تأكيد الحفظ أو تحميل السعر الحالي. أعد تحميل الأسعار للمراجعة قبل أي محاولة أخرى.';}}
+    finally{if(button)button.disabled=false;showPriceReviewButton();}
+  }
+  window.saveCoursePrices=async function(){
+    const button=document.getElementById('saveCoursePricesButton'),status=document.getElementById('coursePriceSavedState');
+    if(!button||button.disabled||state.savingPrices)return;
+    if(priceReview){showPriceReviewButton();return;}
+    const changes=[];
+    for(const input of document.querySelectorAll('[data-course-price]')){
+      const course=input.dataset.coursePrice,expected=priceEditorSnapshots.get(course);
+      if(!expected)continue;
+      const original=displayedPrice(expected),free=[...document.querySelectorAll('[data-course-free]')].find(el=>el.dataset.courseFree===course)?.checked===true;
+      if(input.value.trim()===original.value&&free===original.free)continue;
+      const amount=parsePrice(input.value);
+      if(amount===null||(amount===0&&!free)||(amount>0&&free)){
+        const message='أدخل سعرًا موجبًا صالحًا، أو اكتب صفرًا واختر مسار مجاني صراحةً.';
+        if(status)status.textContent=message;input.focus();aToast(message);return;
+      }
+      changes.push({course,amount,free,expected});
+    }
+    if(!changes.length){if(status)status.textContent='مفيش تغييرات للحفظ.';return;}
+    clearTimeout(refreshTimer);state.generation++;state.savingPrices=true;state.loading=true;
+    button.disabled=true;button.classList.add('is-loading');updateDashboard();
+    try{
+      const result=await window.MFCloud.saveCoursePricesAdmin({changes});
+      if(!result?.coursePrices||!result?.coursePriceModes)throw new Error('لم يؤكد الخادم حفظ الأسعار');
+      adminData.settings={...(adminData.settings||{}),coursePrices:result.coursePrices,coursePriceModes:result.coursePriceModes};
+      saveData(adminData);applySavedCoursePrices();
+      for(const change of changes){
+        const snapshot=priceSnapshot(change.course);priceEditorSnapshots.set(change.course,snapshot);
+        const shown=displayedPrice(snapshot),reason=[...document.querySelectorAll('[data-course-price-reason]')].find(el=>el.dataset.coursePriceReason===change.course);
+        if(reason)reason.textContent=shown.reason;
+      }
+      if(status)status.textContent='تم حفظ الأسعار. جاري تحديث كشف الفترة من الخادم.';
+      aToast('تم حفظ الأسعار');
+      state.savingPrices=false;await loadDashboard({force:true,background:true,refreshToken:newRequestId()});
+      if(status)status.textContent=state.error?'تم حفظ السعر وتعذر تحديث الكشف. حدّث الكشف قبل الدفع.':'تم حفظ الأسعار وتحديث كشف الفترة.';
+    }catch(error){
+      state.generation++;state.loading=false;
+      // A timeout may have committed. Never rebase or retry a write automatically.
+      state.error='تعذر تأكيد حفظ السعر؛ راجع السعر الحالي قبل المحاولة.';
+      priceReview={dirty:new Set(changes.map(change=>change.course)),ready:false,message:state.error};
+      showPriceReviewButton();
+      await refreshPriceReview();
+      aToast(adminActionErrorMessage(error,state.error));updateDashboard();
+    }finally{state.savingPrices=false;button.disabled=false;button.classList.remove('is-loading');}
+  };
 
   function academicYears(){return [...new Set([schoolYear(),...(adminData.students||[]).map(row=>row.academicYear).filter(Boolean),...state.summaries.map(row=>row.academicYear).filter(Boolean)])];}
   const renderPaymentsV606=function(){
-    fresh();const prices=coursePrices(),defaultYear=adminData.settings?.academicYear||schoolYear(),activeGrades=[...new Set((adminData.students||[]).filter(row=>row.active!==false).map(row=>row.grade).filter(Boolean))],missingPrices=activeGrades.filter(grade=>!Object.keys(prices).some(key=>adminSameAcademic(key,grade))),configuredPrices=activeGrades.length-missingPrices.length;
-    content(`<div class="section-head compact-admin-head"><div><span class="kicker"><span data-icon="database"></span> المدفوعات</span><h2 class="section-title">الدفع والخزنة</h2><p class="section-desc">حدد سعر كل مسار مرة واحدة؛ بعدها زر «تم الدفع» يسجل المتبقي تلقائيًا بالسعر المحفوظ.</p></div><div class="payment-export-actions"><button class="btn ghost" type="button" onclick="exportCenterSubscriptionsCSV(this)">CSV</button><button class="btn ghost" type="button" onclick="exportMonthlyPaymentsExcel(this)">Excel</button></div></div><div class="payment-financial-kpis payment-kpis-v606"><article class="collected"><small>مقبوضات اليوم</small><b id="paymentToday">0 ج.م</b><span>عمليات نشطة اليوم</span></article><article class="collected"><small>إجمالي المحصل</small><b id="paymentCollected">0 ج.م</b><span><b id="paymentPaidCount">0</b> طالب تم الدفع لهم</span></article><article><small>المتوقع تحصيله</small><b id="paymentExpected">0 ج.م</b><span>للطلاب النشطين فقط</span></article><article class="remaining"><small>المتبقي</small><b id="paymentRemaining">0 ج.م</b><span><b id="paymentPartialCount">0</b> جزئي · <b id="paymentUnpaidCount">0</b> لم يدفعوا</span></article></div><div id="paymentCourseTotals" class="payment-course-totals" aria-label="إجماليات المسارات"></div><details class="card course-price-editor" ${missingPrices.length?'open':''}><summary><span><b>السعر التلقائي للمسارات</b><small>${missingPrices.length?`${missingPrices.length} مسار نشط يحتاج سعرًا قبل تسجيل الدفع`:`تم حفظ أسعار ${configuredPrices} مسار نشط؛ عدّلها فقط عند تغير الاشتراك`}</small></span><span data-icon="settings"></span></summary><p id="coursePriceSavedState" class="course-price-saved-state">السعر المحفوظ في الخادم هو المرجع، ويُطبق تلقائيًا عند الضغط على «تم الدفع».</p><div class="course-price-grid">${GRADES.map(grade=>`<label><span>${safe(grade)}</span><div><input type="text" inputmode="decimal" data-digits-only data-course-price="${safe(grade)}" value="${safe(number(prices[grade]))}" aria-label="سعر ${safe(grade)}"><small>جنيه</small></div></label>`).join('')}</div><div class="payment-settings-actions"><button class="btn primary" id="saveCoursePricesButton" type="button" onclick="saveCoursePrices()">حفظ الأسعار مرة واحدة</button><button class="btn ghost" id="legacyPaymentMigrationButton" type="button" onclick="runLegacyPaymentMigration()">ترحيل الدفعات القديمة</button></div></details><div class="card payment-panel"><div class="payment-toolbar payment-toolbar-v606"><input id="paymentSearch" type="search" placeholder="بحث بالاسم أو الكود" oninput="refreshPaymentRows()"><select id="paymentGrade" aria-label="المسار" onchange="refreshPaymentRows()"><option value="all">كل المسارات</option>${GRADES.map(grade=>`<option>${safe(grade)}</option>`).join('')}</select><select id="paymentMonth" aria-label="شهر الدفع" onchange="refreshPaymentRows()"><option value="all">كل الشهور المسجلة</option>${MONTHS.map(month=>`<option ${month===currentMonth()?'selected':''}>${safe(month)}</option>`).join('')}</select><select id="paymentAcademicYear" aria-label="العام الدراسي" onchange="refreshPaymentRows()"><option value="all">كل الأعوام</option>${academicYears().map(year=>`<option ${year===defaultYear?'selected':''}>${safe(year)}</option>`).join('')}</select><select id="paymentStatus" aria-label="حالة الدفع" onchange="refreshPaymentRows()"><option value="all">كل الحالات</option><option value="paid">تم الدفع</option><option value="partial">دفع جزئي</option><option value="unpaid">لم يدفع</option></select></div><div class="payment-reminder-toolbar"><label><span>حالة التنبيه</span><select id="paymentReminderView" onchange="setPaymentReminderView(this.value)">${[['all','كل التنبيهات'],['overdue','متأخرون في الدفع'],['queued','قائمة التنبيهات المطلوبة'],['sent','تم إرسال تنبيه'],['no-phone','لا يوجد رقم هاتف']].map(([value,label])=>`<option value="${value}" ${reminderView===value?'selected':''}>${label}</option>`).join('')}</select></label><p>آخر موعد للاشتراك يوم 10. واتساب يفتح رسالة جاهزة؛ أكّد الإرسال بعد إرسالها بنفسك. حالة التنبيه محفوظة على هذا الجهاز.</p></div><p class="payment-filter-note">الأرقام والكروت تتحدث مباشرة بعد الدفع، ولا يتم احتساب الطلاب غير النشطين.</p><div id="paymentRows" class="monthly-payment-list quick-payment-grid"><div class="loading-state">جارٍ تحميل الطلاب…</div></div></div>`);
+    fresh();const prices=coursePrices(),defaultYear=adminData.settings?.academicYear||schoolYear(),activeGrades=[...new Set((adminData.students||[]).filter(row=>row.active!==false).map(row=>row.grade).filter(Boolean))],missingPrices=activeGrades.filter(grade=>{const price=displayedPrice(priceSnapshot(grade));return !price.free&&!(parsePrice(price.value)>0);}),configuredPrices=activeGrades.length-missingPrices.length;
+    content(`<div class="section-head compact-admin-head"><div><span class="kicker"><span data-icon="database"></span> المدفوعات</span><h2 class="section-title">الدفع والخزنة</h2><p class="section-desc">حدد سعر كل مسار مرة واحدة؛ بعدها زر «تم الدفع» يسجل المتبقي تلقائيًا بالسعر المحفوظ.</p></div><div class="payment-export-actions"><button class="btn ghost" type="button" onclick="exportCenterSubscriptionsCSV(this)">CSV</button><button class="btn ghost" type="button" onclick="exportMonthlyPaymentsExcel(this)">Excel</button></div></div><div class="payment-financial-kpis payment-kpis-v606"><article class="collected"><small>مقبوضات اليوم</small><b id="paymentToday">—</b><span>عمليات نشطة اليوم</span></article><article class="collected"><small>إجمالي المحصل</small><b id="paymentCollected">—</b><span><b id="paymentPaidCount">0</b> طالب تم الدفع لهم</span></article><article><small>المتوقع تحصيله</small><b id="paymentExpected">—</b><span>للطلاب النشطين فقط</span></article><article class="remaining"><small>المتبقي</small><b id="paymentRemaining">—</b><span><b id="paymentPartialCount">0</b> جزئي · <b id="paymentUnpaidCount">0</b> لم يدفعوا</span></article></div><div id="paymentCourseTotals" class="payment-course-totals" aria-label="إجماليات المسارات"></div><details class="card course-price-editor" ${missingPrices.length?'open':''}><summary><span><b>السعر التلقائي للمسارات</b><small>${missingPrices.length?`${missingPrices.length} مسار نشط يحتاج سعرًا قبل تسجيل الدفع`:`تم حفظ أسعار ${configuredPrices} مسار نشط؛ عدّلها فقط عند تغير الاشتراك`}</small></span><span data-icon="settings"></span></summary><p id="coursePriceSavedState" class="course-price-saved-state">السعر المحفوظ في الخادم هو المرجع، ويُطبق تلقائيًا عند الضغط على «تم الدفع».</p><div class="course-price-grid">${GRADES.map(priceField).join('')}</div><div class="payment-settings-actions"><button class="btn primary" id="saveCoursePricesButton" type="button" onclick="saveCoursePrices()">حفظ الأسعار مرة واحدة</button><button class="btn ghost" id="legacyPaymentMigrationButton" type="button" onclick="runLegacyPaymentMigration()">ترحيل الدفعات القديمة</button></div></details><div class="card payment-panel"><div class="payment-toolbar payment-toolbar-v606"><input id="paymentSearch" type="search" placeholder="بحث بالاسم أو الكود" oninput="refreshPaymentRows()"><select id="paymentGrade" aria-label="المسار" onchange="refreshPaymentRows()"><option value="all">كل المسارات</option>${GRADES.map(grade=>`<option>${safe(grade)}</option>`).join('')}</select><select id="paymentMonth" aria-label="شهر الدفع" onchange="refreshPaymentRows()"><option value="all">كل الشهور المسجلة</option>${MONTHS.map(month=>`<option ${month===currentMonth()?'selected':''}>${safe(month)}</option>`).join('')}</select><select id="paymentAcademicYear" aria-label="العام الدراسي" onchange="refreshPaymentRows()"><option value="all">كل الأعوام</option>${academicYears().map(year=>`<option ${year===defaultYear?'selected':''}>${safe(year)}</option>`).join('')}</select><select id="paymentStatus" aria-label="حالة الدفع" onchange="refreshPaymentRows()"><option value="all">كل الحالات</option><option value="paid">تم الدفع</option><option value="partial">دفع جزئي</option><option value="unpaid">لم يدفع</option></select></div><div class="payment-reminder-toolbar"><label><span>حالة التنبيه</span><select id="paymentReminderView" onchange="setPaymentReminderView(this.value)">${[['all','كل التنبيهات'],['overdue','متأخرون في الدفع'],['queued','قائمة التنبيهات المطلوبة'],['sent','تم إرسال تنبيه'],['no-phone','لا يوجد رقم هاتف']].map(([value,label])=>`<option value="${value}" ${reminderView===value?'selected':''}>${label}</option>`).join('')}</select></label><p>آخر موعد للاشتراك يوم 10. واتساب يفتح رسالة جاهزة؛ أكّد الإرسال بعد إرسالها بنفسك. حالة التنبيه محفوظة على هذا الجهاز.</p></div><p class="payment-filter-note">الأرقام والكروت تتحدث مباشرة بعد الدفع، ولا يتم احتساب الطلاب غير النشطين.</p><div id="paymentRows" class="monthly-payment-list quick-payment-grid"><div class="loading-state">جارٍ تحميل الطلاب…</div></div></div>`);
+    if(priceReview)showPriceReviewButton();
     startListeners();hydrateIcons();
   };
 
