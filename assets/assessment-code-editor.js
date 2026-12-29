@@ -1,24 +1,30 @@
 (function(){
  'use strict';
  if(window.TMAssessmentEditor)return;
- const css=new URL('assessment-code-editor.css?rev=20261105b',document.currentScript?.src||document.baseURI);
+ const css=typeof versionAssetUrl==='function'?versionAssetUrl('assets/assessment-code-editor.css'):new URL('assessment-code-editor.css',document.currentScript?.src||document.baseURI);
  const link=document.createElement('link');link.rel='stylesheet';link.href=css.href;let cssReady=false,cssFailed=false;const pending=new Set();
  link.addEventListener('load',()=>{cssReady=true;for(const root of pending)if(root.isConnected||root===document)enhance(root);pending.clear();});
  link.addEventListener('error',()=>{cssFailed=true;pending.clear();});document.head.appendChild(link);
  const tokenPattern=/(#[^\n]*|\/\/[^\n]*|\/\*[\s\S]*?\*\/)|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)|\b(?:def|class|return|if|elif|else|for|while|in|import|from|as|try|except|finally|with|lambda|pass|break|continue|and|or|not|is|True|False|None|async|await|const|let|var|function|new|throw|catch|switch|case|default|export|public|private|static|void|int|float|double|char|bool|boolean|null|true|false|print|console|log|range|len)\b|\b\d+(?:\.\d+)?\b/g;
- function highlight(value){
+ const htmlTokens=/<!--[\s\S]*?-->|"(?:[^"]*)"|'(?:[^']*)'|<\/?[A-Za-z][\w:-]*|\/?>|\b[\w:-]+(?=\s*=)/g;
+ const jsTokens=/(\/\/[^\n]*|\/\*[\s\S]*?\*\/)|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)|\b(?:class|return|if|else|for|while|import|from|as|try|finally|break|continue|async|await|const|let|var|function|new|throw|catch|switch|case|default|export|true|false|null|undefined|console|log)\b|\b\d+(?:\.\d+)?\b/g;
+ const pyTokens=/(#[^\n]*)|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|\b(?:def|class|return|if|elif|else|for|while|in|import|from|as|try|except|finally|with|lambda|pass|break|continue|and|or|not|is|True|False|None|async|await|print|range|len)\b|\b\d+(?:\.\d+)?\b/g;
+ function highlight(value,language=''){
   const fragment=document.createDocumentFragment();let offset=0;
-  tokenPattern.lastIndex=0;
-  for(const match of value.matchAll(tokenPattern)){
+  const lang=String(language).toLowerCase(),html=['html','xml','svg'].includes(lang);
+  const pattern=html?htmlTokens:['javascript','js','typescript','ts'].includes(lang)?jsTokens:lang==='python'||lang==='py'?pyTokens:tokenPattern;
+  pattern.lastIndex=0;
+  for(const match of value.matchAll(pattern)){
    fragment.append(document.createTextNode(value.slice(offset,match.index)));
-   const span=document.createElement('span');span.className='tm-assessment-code-'+(match[1]?'comment':match[2]?'string':/^\d/.test(match[0])?'number':'keyword');span.textContent=match[0];fragment.append(span);offset=match.index+match[0].length;
+   const kind=html?(match[0].startsWith('<!--')?'comment':/^["']/.test(match[0])?'string':'keyword'):(match[1]?'comment':match[2]?'string':/^\d/.test(match[0])?'number':'keyword');
+   const span=document.createElement('span');span.className='tm-assessment-code-'+kind;span.textContent=match[0];fragment.append(span);offset=match.index+match[0].length;
   }
   fragment.append(document.createTextNode(value.slice(offset)));return fragment;
  }
  function enhance(root=document){
   if(cssFailed)return;
   if(!cssReady){pending.add(root);return;}
-  root.querySelectorAll('[data-assessment-code-prompt]').forEach(prompt=>{if(prompt.dataset.codeHighlighted)return;prompt.dataset.codeHighlighted='true';prompt.classList.add('tm-assessment-code-prompt');prompt.replaceChildren(highlight(prompt.textContent));});
+  root.querySelectorAll('[data-assessment-code-prompt]').forEach(prompt=>{if(prompt.dataset.codeHighlighted)return;prompt.dataset.codeHighlighted='true';prompt.classList.add('tm-assessment-code-prompt');prompt.replaceChildren(highlight(prompt.textContent,prompt.dataset.codeLanguage));});
   root.querySelectorAll('textarea[data-assessment-code-editor]').forEach(area=>{
    if(area.dataset.codeEnhanced)return;area.dataset.codeEnhanced='true';
    const shell=document.createElement('span');shell.className='tm-assessment-code-editor';shell.dir='ltr';
@@ -38,7 +44,7 @@
    area.style.setProperty('border-radius','0','important');
    let frame=0,escapeTab=false,composing=false;
    const scroll=()=>{paint.style.transform=`translate(${-area.scrollLeft}px,${-area.scrollTop}px)`;lines.style.transform=`translateY(${-area.scrollTop}px)`;};
-   const render=()=>{frame=0;if(!area.isConnected)return;paint.replaceChildren(highlight(area.value+'\n'));const count=area.value.split('\n').length;lines.textContent=Array.from({length:count},(_,i)=>i+1).join('\n');scroll();};
+   const render=()=>{frame=0;if(!area.isConnected)return;paint.replaceChildren(highlight(area.value+'\n',area.dataset.codeLanguage));const count=area.value.split('\n').length;lines.textContent=Array.from({length:count},(_,i)=>i+1).join('\n');scroll();};
    const update=()=>{if(!frame)frame=requestAnimationFrame(render);};
    const replace=(text,start,end,selectionStart,selectionEnd)=>{
     if(area.maxLength>=0&&area.value.length-(end-start)+text.length>area.maxLength)return;

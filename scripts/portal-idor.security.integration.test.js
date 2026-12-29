@@ -22,6 +22,8 @@ test('A cannot save or submit B exam session even while sending A studentCode',a
  for(const name of ['saveExamProgress','submitExam'])await s.deny(s.call(name,s.portal(tokens.token,s.code,{sessionId:'foreign-session',answers:{0:0},revision:2})));assert.equal((await s.db.doc('exam_sessions/foreign-session').get()).data().status,'started');
 });
 test('parent report session is owner/mode/expiry bound and own parent is allowed',async()=>{
+ // Prior fixture writes trigger asynchronous report invalidation.
+ await require('./testing/emulator-settle').waitForEmulatorQuiet();
  const data={monthKey:'2026-09'};assert((await s.call('getParentMonthlyReport',s.portal(tokens.parent,s.code,data))).student.studentCode===s.code);await s.deny(s.call('getParentMonthlyReport',s.portal(tokens.token,s.code,data)));await s.deny(s.call('getParentMonthlyReport',s.portal(tokens.parent,s.other,data)));await s.deny(s.call('getParentMonthlyReport',s.portal(await s.session(s.code,'parent',Date.now()-1),s.code,data)));await s.deny(s.call('getParentMonthlyReport',s.portal('fake-parent'.padEnd(48,'x'),s.code,data)));
 });
 test('portal login cannot ignore a supplied invalid or foreign bearer token',async()=>{

@@ -45,10 +45,12 @@ test('shared backup restores old and complete nested snapshots without removing 
  const service=createBackupService({db,admin,project:'demo-technominds'});
  await db.doc(`student_progress/${code}/monthly_events/event-1`).set({lectureId:'l1',value:9});
  await db.doc('motivation_monthly/keep').set({points:7});
+   await require('./testing/emulator-settle').waitForEmulatorQuiet();
  const full=await service.createPlatformBackup('test-complete',{uid:auth.uid});
  const preview=await service.readBackup(full.name);assert(preview.documents.some(r=>r.path===`student_progress/${code}/monthly_events/event-1`));
  await db.doc(`student_progress/${code}/monthly_events/event-1`).update({value:0});
  await assert.rejects(service.applyRestore(preview,{uid:auth.uid}),/تغيرت بيانات/);
+   await require('./testing/emulator-settle').waitForEmulatorQuiet();
  await service.applyRestore(await service.readBackup(full.name),{uid:auth.uid});
  assert.equal((await db.doc(`student_progress/${code}/monthly_events/event-1`).get()).data().value,9);
  await db.doc('payment_transactions/newer-test').set({amount:12});
@@ -69,8 +71,10 @@ test('report cache invalidates after a corrected grade and never exposes interna
  await db.doc('exam_attempts/review-september-attempt').set({studentCode:code,examId:'review-september-exam',score:13,maxScore:15,status:'corrected',submittedAt:'2026-09-08T09:00:00Z'});
  await db.doc('assignments/review-september-homework').set({title:'واجب سبتمبر',grade:course,published:true,publishAt:'2026-09-05T08:00:00Z',dueDate:'2026-09-10',totalScore:1});
  await db.doc('grades/review-grade').set({studentCode:code,examId:'manual',score:5,maxScore:10,date:'2026-09-12',status:'corrected'});
+ await require('./testing/emulator-settle').waitForEmulatorQuiet();
  const first=await call('getStudentMonthlyReportAdmin',{studentCode:code,monthKey:'2026-09'});assert.equal(first.teacherNotes,'');assert.equal(first.results.average,68);assert.equal(first.payment.status,'partial');assert.equal(first.payment.paidAmount,60);assert.equal(first.attendance.percentage,100);assert.equal(first.homework.required,1);assert.equal(first.homework.submitted,0);assert.equal(first.results.rows.find(row=>row.examId==='review-september-exam').score,13);
  const before=await db.doc('grades/review-grade').get();await db.doc('grades/review-grade').update({score:9});const after=await db.doc('grades/review-grade').get();
+ await require('./testing/emulator-settle').waitForEmulatorQuiet();
  await functions.invalidateReport_grades.run({data:{before,after},params:{id:'review-grade'}});
  const second=await call('getStudentMonthlyReportAdmin',{studentCode:code,monthKey:'2026-09'});assert.equal(second.results.average,88);
  const profile=await call('getStudentAdminProfile',{studentCode:code,academicYear,month});assert.equal(profile.monthlyReport.attendance.percentage,second.attendance.percentage);assert.equal(profile.monthlyReport.results.average,second.results.average);assert.equal(profile.monthlyReport.homework.required,second.homework.required);assert.equal(profile.monthlyReport.results.rows.find(row=>row.examId==='review-september-exam').score,13);
@@ -85,7 +89,13 @@ test('dashboard pages the complete 1201-student and 610-summary period on Firest
   writes.push([`students/${studentCode}`,{studentCode,studentName:'حجم تجريبي',active:true,grade:course}]);
   if(i<610)writes.push([`monthly_payments/${studentCode}`,{studentCode,course,month,academicYear,expectedAmount:100,paidAmount:100}]);
  }
- for(let i=0;i<writes.length;i+=400){const batch=db.batch();writes.slice(i,i+400).forEach(([path,data])=>batch.set(db.doc(path),data));await batch.commit();}
+ // Pace only the disposable, trigger-enabled fixture setup. Assertions and
+ // all 1,201 students / 610 payment records remain unchanged.
+ const batchSize=process.env.TM_EMULATOR_SETTLE_URL?40:400;
+ for(let i=0;i<writes.length;i+=batchSize){
+  const batch=db.batch();writes.slice(i,i+batchSize).forEach(([path,data])=>batch.set(db.doc(path),data));await batch.commit();
+  if(process.env.TM_EMULATOR_SETTLE_URL)await require('./testing/emulator-settle').waitForEmulatorQuiet();
+ }
  let cursor=null,seen=new Set(),pages=0;do{
   const result=await call('getPaymentDashboard',{month,academicYear,query:'BULK',grade:'all',status:'all',cursor,force:pages===0});
   assert.equal(result.totals.expected,120100);assert.equal(result.totals.collected,61000);assert.equal(result.totals.unpaid,591);assert(result.rows.length<=40);

@@ -17,7 +17,7 @@ test('mixed exam persists all five answers once with automatic subtotal and manu
  const retry=await s.call('submitExam',p({sessionId:session.sessionId,answers}));assert.equal(retry.id,attemptId);assert.equal((await s.db.collection('exam_attempts').where('examId','==','accept-exam').get()).size,1);
 });
 test('homework records five answers once without treating pending written answers as zero final grade',async()=>{
- await s.call('submitAssignmentAnswer',p({assignmentId:'accept-homework',answers}));const snap=await s.db.collection('homework_submissions').where('assignmentId','==','accept-homework').get();assert.equal(snap.size,1);submissionId=snap.docs[0].id;const row=snap.docs[0].data();assert.equal(row.autoScore,6);assert.equal(row.score,null);assert.equal(row.needsManualReview,true);assert.equal(row.answers[4].answer.trim(),answers[4].trim());
+ await s.call('submitAssignmentAnswer',p({assignmentId:'accept-homework',answers}));const snap=await s.db.collection('homework_submissions').where('assignmentId','==','accept-homework').get();assert.equal(snap.size,1);submissionId=snap.docs[0].id;const row=snap.docs[0].data();assert.equal(row.autoScore,6);assert.equal(row.score,null);assert.equal(row.needsManualReview,true);assert.equal(row.answers[4].answer,answers[4]);
  await s.call('submitAssignmentAnswer',p({assignmentId:'accept-homework',answers}));assert.equal((await s.db.collection('homework_submissions').where('assignmentId','==','accept-homework').get()).size,1);
 });
 test('manual correction reaches student exam dashboard and profile as one result at 9/10',async()=>{

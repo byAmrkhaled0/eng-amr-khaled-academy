@@ -1,0 +1,30 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict'),zlib=require('node:zlib');
+const s=require('./testing/security-emulator');
+const {createBackupService}=require('../functions/lib/backup');
+const service=createBackupService({db:s.db,admin:s.admin,project:'demo-technominds'});
+test('stale restore preserves changes and records safety backup and zero commits',async()=>{
+ const ref=s.db.doc('reviews/closure-stale');await ref.set({value:1});
+ const backup=await service.createPlatformBackup('closure-test',{uid:'test'});
+ const preview=await service.readBackup(backup.name);await ref.update({value:2});
+ await assert.rejects(service.applyRestore(preview,{uid:'test'}),/تغيرت بيانات/);
+ assert.equal((await ref.get()).data().value,2);
+ const runs=await s.db.collection('_restore_runs').get();
+ const failed=runs.docs.map(d=>d.data()).find(d=>d.status==='failed'&&d.completedWrites===0);
+ assert(failed);assert((await s.admin.storage().bucket().file(failed.safetyBackup).exists())[0]);
+});
+test('a failed later restore batch records only committed writes and retains the safety backup',async()=>{
+ const rows=Array.from({length:301},(_,i)=>({id:'closure-batch-'+i,data:{value:i}}));
+ const payload={schemaVersion:63,backupFormatVersion:2,project:'demo-technominds',collections:{reviews:rows}};
+ const name='automatic-backups/closure-batch.json.gz';
+ await s.admin.storage().bucket().file(name).save(zlib.gzipSync(Buffer.from(JSON.stringify(payload))));
+ const preview=await service.readBackup(name);let transactions=0;
+ const db=new Proxy(s.db,{get(target,key){if(key==='runTransaction')return async fn=>{if(++transactions===2)throw Error('injected second batch failure');return target.runTransaction(fn);};const value=target[key];return typeof value==='function'?value.bind(target):value;}});
+ const injected=createBackupService({db,admin:s.admin,project:'demo-technominds'});
+ await assert.rejects(injected.applyRestore(preview,{uid:'test'}),/injected second batch failure/);
+ assert((await s.db.doc('reviews/closure-batch-299').get()).exists);
+ assert(!(await s.db.doc('reviews/closure-batch-300').get()).exists);
+ const runs=await s.db.collection('_restore_runs').get();
+ const failed=runs.docs.map(d=>d.data()).find(d=>d.status==='failed'&&d.completedWrites===300);
+ assert(failed);assert((await s.admin.storage().bucket().file(failed.safetyBackup).exists())[0]);
+});

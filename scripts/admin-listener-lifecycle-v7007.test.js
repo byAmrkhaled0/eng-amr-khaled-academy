@@ -10,9 +10,9 @@ function fixture({baseline=false}={}){
  const rows={Students:[{studentCode:'S1',name:'Synthetic',paid:false}],Groups:[{id:'G1',name:'Synthetic group'}],Bookings:[],StudentTransferRequests:[],HomeworkSubmissions:[],ExamAttempts:[],MotivationTransactions:[]};
  const ctx={adminData:{students:[{studentCode:'S1',name:'Cached',grades:[{score:2}],attendance:[{syncStatus:'pending'}],homeworks:[],recitations:[]}],groups:[{id:'cached-group'}],bookings:[]},
  currentSection:'overview',adminRenderVersion:0,adminLegacySectionAliases:{},attendanceDate:'2026-10-09',attendanceCloudDate:'',attendanceCloudError:null,adminPaymentPeriods:{key:'cached'},
- bookingNotificationUnsubscribe:null,adminGroupsUnsubscribe:null,adminStudentsUnsubscribe:null,adminTransferRequestsUnsubscribe:null,adminHomeworkSubmissionsUnsubscribe:null,adminExamAttemptsUnsubscribe:null,adminMotivationUnsubscribe:null,
+ bookingNotificationUnsubscribe:null,adminGroupsUnsubscribe:null,adminStudentsUnsubscribe:null,adminGroupsIdleTimer:null,adminStudentsIdleTimer:null,adminTransferRequestsUnsubscribe:null,adminHomeworkSubmissionsUnsubscribe:null,adminExamAttemptsUnsubscribe:null,adminMotivationUnsubscribe:null,
  adminAcademicListenersReady:false,bookingListenerReady:false,adminRecordsLoadToken:0,adminAttendanceTransfersLoaded:false,
- navigator:{onLine:true},HTMLElement:class{},document:{activeElement:null,getElementById:()=>({setAttribute(){},removeAttribute(){}})},
+ navigator:{onLine:true},HTMLElement:class{},document:{activeElement:null,querySelector:()=>null,getElementById:()=>({setAttribute(){},removeAttribute(){}})},
  syncAdminChrome(){},setAdminDrawer(){},scrollTo(){},isoDateAdmin:()=> '2026-10-09',stCode:s=>s.studentCode,
  bookingActionPending:new Set(),acceptedBookingCodes:new Set(),updateAdminBookingBadge(){},aToast:m=>toasts.push(m),
  renderSection:()=>renders.push(ctx.currentSection),renderSchedules:()=>renders.push('schedules'),renderBookings:()=>renders.push('bookings'),renderStudentRequests:()=>renders.push('studentRequests'),renderAssignments:()=>renders.push('assignments'),renderExams:()=>renders.push('exams'),
@@ -20,6 +20,10 @@ function fixture({baseline=false}={}){
  staffCacheTimer:null,STORAGE_KEY:'fixture',isStaffWorkspace:()=>true,staffCacheOnly:x=>x,localStorage:{removeItem(){}},sessionStorage:{setItem:(key,value)=>{storage.set(key,value);saves++;}},console
  };
  ctx.window=ctx;ctx.MFCloud={};
+ ctx.URL=URL;ctx.location={href:'http://localhost/teacher-login.html'};ctx.history={pushState(){}};
+ ctx.adminRosterState=require('../assets/admin-roster-state').createRoster();
+ ctx.adminContentRequests=require('../assets/admin-roster-state').createRequestPool();ctx.adminContentWaiters=new Map();
+ ctx.TMAdminRoster=require('../assets/admin-roster-state');
  for(const name of names)ctx.MFCloud['subscribeTo'+name]=callback=>{
   const item={name,callback,active:true};subscriptions.push(item);counts.subscriptions++;counts.initialSnapshots++;counts.reads+=rows[name].length;
   callback(plain(rows[name]),[]);
@@ -30,7 +34,7 @@ function fixture({baseline=false}={}){
  if(baseline)live=live.replace(/adminLiveSubscription\(callback=>window.MFCloud.subscribeTo(\w+)\(callback\),/g,'window.MFCloud.subscribeTo$1(');
  vm.createContext(ctx);
  vm.runInContext(wrap+source.slice(source.indexOf('function stopAdminLiveData()'),source.indexOf('async function cacheOfflineAttendanceRoster()'))+live,ctx);
- vm.runInContext(source.slice(source.indexOf('const adminSections ='),source.indexOf('const adminSectionDescriptions ='))+source.slice(source.indexOf('window.goAdminSection=function'),source.indexOf('function renderAdmin()',source.indexOf('window.goAdminSection=function'))),ctx);
+ vm.runInContext(source.slice(source.indexOf('const adminSections ='),source.indexOf('const adminSectionDescriptions ='))+";const adminRouteRegistry=TMAdminRoster.createRouteRegistry(adminSections,adminLegacySectionAliases);"+source.slice(source.indexOf('window.goAdminSection=function'),source.indexOf('function renderAdmin()',source.indexOf('window.goAdminSection=function'))),ctx);
  vm.runInContext(app.slice(app.indexOf('function saveData(data)'),app.indexOf('function bookingFingerprint(')),ctx);
  function advance(ms){now+=ms;for(let iterations=0;iterations<10;iterations++){const due=[...timers].filter(([,v])=>v.at<=now);if(!due.length)break;for(const [id,v]of due){timers.delete(id);v.fn();}}}
  function flush(){frames.splice(0).forEach(fn=>fn());advance(0);}
@@ -110,6 +114,15 @@ test('simulated navigation costs justify retaining shared listeners: rapid retur
  // Immediate detachment would save one inactive update but require two initial
  // snapshots on return in this one-student/one-group workload: 4 vs 3 reads.
  assert.ok(2+2>next.counts.reads);
+});
+
+test('shared listeners survive quick navigation and release after sustained inactivity',()=>{
+ const f=fixture();f.go('attendance');f.go('settings');f.advance(60000);
+ f.go('attendance');f.advance(120000);
+ assert.deepEqual(f.active().sort(),['Groups','Students']);
+ f.go('settings');f.advance(120000);assert.deepEqual(f.active(),[]);
+ f.go('attendance');assert.deepEqual(f.active().sort(),['Groups','Students']);
+ f.stop();f.advance(120000);assert.deepEqual(f.active(),[]);
 });
 test('executed immediate-detachment alternative increases reads on return: 4 vs 3',()=>{
  const f=fixture();f.go('students');f.go('attendance');f.go('settings');f.stop();

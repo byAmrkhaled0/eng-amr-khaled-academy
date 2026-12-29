@@ -157,6 +157,7 @@
       registerTeacherPushToken:callable('registerTeacherPushToken'),
       unregisterTeacherPushToken:callable('unregisterTeacherPushToken'),
       createPaymentTransaction:callable('createPaymentTransaction'),
+      saveCoursePricesAdmin:callable('saveCoursePricesAdmin'),
       getPaymentDashboard:callable('getPaymentDashboard'),
       getPaymentHistory:callable('getPaymentHistory'),
       editPaymentTransaction:callable('editPaymentTransaction'),
@@ -195,7 +196,9 @@
       unifyStudentAccessCodes:callable('unifyStudentAccessCodes'),
       migrateStudentCodeSafely:callable('migrateStudentCodeSafely'),
       prepareHomeworkUpload:callable('prepareHomeworkUpload'),
+      abandonAssignmentHomeworkUpload:callable('abandonAssignmentHomeworkUpload'),
       registerHomeworkSubmission:callable('registerHomeworkSubmission'),
+      getAssignmentHomeworkFile:callable('getAssignmentHomeworkFile'),
       submitAssignmentAnswer:callable('submitAssignmentAnswer'),
       reviewHomeworkSubmission:callable('reviewHomeworkSubmission'),
       grantHomeworkRetake:callable('grantHomeworkRetake'),
@@ -229,6 +232,8 @@
       ,deleteCurriculumEntity:callable('deleteCurriculumEntity')
       ,createMonthlyExamPlan:callable('createMonthlyExamPlan')
       ,getStudentCurriculum:callable('getStudentCurriculum')
+      ,setLessonSummaryImage:callable('setLessonSummaryImage')
+      ,getLessonSummaryImage:callable('getLessonSummaryImage')
       ,getLectureContent:callable('getLectureContent')
       ,recordLectureProgress:callable('recordLectureProgress')
       ,getTheoryLectureAnalytics:callable('getTheoryLectureAnalytics')
@@ -250,6 +255,9 @@
       // only a missing/broken proxy route falls back to the Firebase SDK.
       return publicCallable('/api/portal/student',payload,calls.getPortalStudent,6500,0);
     }
+    const portalSessionEpochs=new Map();
+    const portalEpoch=(code,mode)=>portalSessionEpochs.get(portalSessionKey(code,mode))||0;
+    function invalidatePortalSession(code,mode='student'){const key=portalSessionKey(code,mode);portalSessionEpochs.set(key,portalEpoch(code,mode)+1);try{sessionStorage.removeItem(key);}catch(_){}}
     function readPortalSession(code,mode='student'){
       try{
         const value=JSON.parse(sessionStorage.getItem(portalSessionKey(code,mode))||'null');
@@ -264,10 +272,13 @@
       return value;
     }
     async function ensurePortalSession(code,mode='student'){
-      const normalized=normalizeCode(code),existing=readPortalSession(normalized,mode);
+      const normalized=normalizeCode(code),epoch=portalEpoch(normalized,mode),existing=readPortalSession(normalized,mode);
       if(existing)return existing;
       if(!calls.getPortalStudent)throw new Error('Secure portal session service unavailable');
       const profile=requireCompatibleBackend(await fetchPortalStudent({code:normalized,mode}));
+      if(epoch!==portalEpoch(normalized,mode))throw Object.assign(new Error('Portal session superseded'),{code:'portal-request-stale'});
+      const current=readPortalSession(normalized,mode);
+      if(current)return current;
       const saved=savePortalSession(normalized,mode,profile);
       if(!saved)throw new Error('Portal session was not issued');
       return {...saved,profile};
@@ -471,7 +482,7 @@
       }
     }
 
-    function generalSettingsForWrite(settings){const value={...(settings||{})};delete value.learningTracks;delete value.learningTracksVersion;delete value.siteMedia;return value;}
+    function generalSettingsForWrite(settings){const value={...(settings||{})};delete value.learningTracks;delete value.learningTracksVersion;delete value.siteMedia;delete value.coursePrices;delete value.coursePriceModes;return value;}
     async function syncPayloadToCollections(payload,options={}){
       const data=payload||{};const ops=[];
       (data.students||[]).forEach(st=>pushStudentOps(ops,st,options.full===true));
@@ -563,16 +574,18 @@
     }
 
     async function loadStaffRecordCollections(studentCodes=[]){
-      const [academic,attendance,recitations,studentTransferRequests]=await Promise.all([
-        window.TMGradeRecords.load(studentCodes,async({collection,field,codes,cursor,pageSize})=>{
-          let query=db.collection(collection).where(field,'in',codes).orderBy(firebase.firestore.FieldPath.documentId()).limit(pageSize);
-          if(cursor)query=query.startAfter(cursor);
-          const snap=await query.get();
-          return {rows:snap.docs.map(doc=>({...doc.data(),id:doc.id})),nextCursor:snap.size===pageSize?snap.docs.at(-1).id:null};
-        }),
-        getDocs('attendance',300,'date').catch(()=>getDocs('attendance',300)),getDocs('recitations',300,'date').catch(()=>getDocs('recitations',300)),
+      const readPage=async({collection,field,codes,cursor,pageSize})=>{
+        let query=db.collection(collection).where(field,'in',codes).orderBy(firebase.firestore.FieldPath.documentId()).limit(pageSize);
+        if(cursor)query=query.startAfter(cursor);
+        const snap=await query.get();
+        return {rows:snap.docs.map(doc=>({...doc.data(),id:doc.id})),nextCursor:snap.size===pageSize?snap.docs.at(-1).id:null};
+      };
+      const [academic,activity,studentTransferRequests]=await Promise.all([
+        window.TMGradeRecords.load(studentCodes,readPage),
+        window.TMGradeRecords.loadActivity(studentCodes,readPage),
         getDocs('student_transfer_requests',501,'createdAt').catch(()=>getDocs('student_transfer_requests',501)).then(rows=>{if(rows.length>500)throw new Error('سجل النقل أكبر من حد التحميل الآمن للحضور التاريخي.');return rows;})
       ]);
+      const {attendance,recitations}=activity;
       const {attempts,grades,homeworks}=academic;
       attendance.forEach(item=>seedFingerprint('attendance',cleanDocId(item.id),item));
       grades.forEach(item=>seedFingerprint('grades',cleanDocId(item.id),item));
@@ -732,7 +745,7 @@
       listAccountNotificationsAdmin:payload=>calls.listAccountNotificationsAdmin(payload||{}),
       getStudentAccountNotifications:async(code,options={})=>calls.getStudentAccountNotifications(await portalPayload(code,{studentCode:normalizeCode(code),cursor:options.cursor||null})),
       setStudentAccountNotificationRead:async(code,id,read)=>calls.setStudentAccountNotificationRead(await portalPayload(code,{studentCode:normalizeCode(code),id,read})),
-      ready:true,app,auth,db,get storage(){return typeof firebase.storage==='function'?storageService():null;},functions,clearPortalSession:(code,mode='student')=>{try{sessionStorage.removeItem(portalSessionKey(code,mode));}catch(_){}},cleanDocId,normalizePhoneDigits:digits,currentUser:()=>auth.currentUser,
+      ready:true,app,auth,db,get storage(){return typeof firebase.storage==='function'?storageService():null;},functions,clearPortalSession:invalidatePortalSession,cleanDocId,normalizePhoneDigits:digits,currentUser:()=>auth.currentUser,
       signIn:(email,password)=>auth.signInWithEmailAndPassword(email,password),signOut:()=>auth.signOut(),
       sendPasswordReset:email=>auth.sendPasswordResetEmail(String(email||'').trim()),getCurrentStaffProfile,
       activateOwnerAccount:()=>calls.activateOwnerAccount?calls.activateOwnerAccount({}):Promise.reject(new Error('Owner activation service unavailable')),
@@ -815,6 +828,13 @@
       subscribeToStudents:handler=>db.collection('students').orderBy('updatedAt','desc').limit(200).onSnapshot(snap=>handler(snap.docs.map(doc=>normalizedStudent({id:doc.id,...doc.data()})),snap.docChanges()),error=>console.warn('student-listener',error)),
       subscribeToStudentTransferRequests:handler=>db.collection('student_transfer_requests').limit(1000).onSnapshot(snap=>handler(snap.docs.map(doc=>({id:doc.id,...doc.data()})),snap.docChanges()),error=>console.warn('student-transfer-listener',error)),
       getPaymentDashboard:data=>calls.getPaymentDashboard(data),
+      saveCoursePricesAdmin:data=>calls.saveCoursePricesAdmin(data),
+      getCoursePricesSnapshot:async()=>{
+        const snap=await platformSettingsDoc.get({source:'server'}),settings=snap.data()||{};
+        const prices=settings.coursePrices??{},modes=settings.coursePriceModes??{};
+        if(!prices||typeof prices!=='object'||Array.isArray(prices)||!modes||typeof modes!=='object'||Array.isArray(modes))throw new Error('Invalid pricing settings');
+        return {coursePrices:prices,coursePriceModes:modes};
+      },
       getPaymentHistory:data=>calls.getPaymentHistory(data),
       subscribeToHomeworkSubmissions:(handler,assignmentId='')=>{let query=db.collection('homework_submissions').orderBy('submittedAt','desc').limit(120);if(assignmentId)query=db.collection('homework_submissions').where('assignmentId','==',String(assignmentId)).orderBy('submittedAt','desc').limit(120);return query.onSnapshot(snap=>handler(snap.docs.map(doc=>({id:doc.id,...doc.data()})),snap.docChanges()),error=>handler(null,[],error));},
       subscribeToExamAttempts:(handler,examId='')=>{let query=db.collection('exam_attempts').orderBy('submittedAt','desc').limit(120);if(examId)query=db.collection('exam_attempts').where('examId','==',String(examId)).orderBy('submittedAt','desc').limit(120);return query.onSnapshot(snap=>handler(snap.docs.map(doc=>({id:doc.id,...doc.data()})),snap.docChanges()),error=>handler(null,[],error));},
@@ -837,6 +857,8 @@
       getMotivationSettingsAdmin:()=>{if(!calls.getMotivationSettingsAdmin)throw new Error('Motivation settings service unavailable');return calls.getMotivationSettingsAdmin({});},
       saveMotivationSettingsAdmin:payload=>{if(!calls.saveMotivationSettingsAdmin)throw new Error('Motivation settings service unavailable');return calls.saveMotivationSettingsAdmin(payload||{});},
       freezeLeaderboardMonthAdmin:payload=>{if(!calls.freezeLeaderboardMonthAdmin)throw new Error('Motivation archive service unavailable');return calls.freezeLeaderboardMonthAdmin(payload||{});},
+      getStudentPaymentStatusesAdmin:callable('getStudentPaymentStatusesAdmin'),
+      getStudentRosterRecordsAdmin:callable('getStudentRosterRecordsAdmin'),
       searchStudentsAdmin:payload=>{if(!calls.searchStudentsAdmin)throw new Error('Student search service unavailable');return calls.searchStudentsAdmin(payload||{});},
       getStudentAdminProfile:payload=>{if(!calls.getStudentAdminProfile)throw new Error('Student profile service unavailable');return calls.getStudentAdminProfile(payload||{});},
       getStudentMonthlyReportAdmin:payload=>{if(!calls.getStudentMonthlyReportAdmin)throw new Error('Monthly report service unavailable');return calls.getStudentMonthlyReportAdmin(payload||{});},
@@ -915,13 +937,36 @@
       prepareOfflineAttendance:data=>calls.prepareOfflineAttendance(data),
       syncOfflineAttendance:events=>{if(!calls.syncOfflineAttendance)throw new Error('Offline attendance sync service unavailable');return calls.syncOfflineAttendance({events:Array.isArray(events)?events:[]});},
       bulkMarkAttendance:payload=>{if(!calls.bulkMarkAttendance)throw new Error('Bulk attendance service unavailable');return calls.bulkMarkAttendance(payload||{});},
-      getStudentByCode:async(code,options={})=>{const normalized=normalizeCode(code);try{const binding=JSON.parse(localStorage.getItem('tm-student-push-binding')||'null');if(binding?.code&&binding.code!==normalized)await window.MFCloud.unregisterStudentPushToken(binding.code);}catch(_){}const session=options.resumeOnly===false?null:readPortalSession(normalized,'student');if(options.resumeOnly===true&&!session)throw Object.assign(new Error('انتهت جلسة الطالب؛ ادخل بالكود مرة أخرى.'),{code:'unauthenticated'});let result;try{result=requireCompatibleBackend(await fetchPortalStudent({code:normalized,mode:'student',includeTransfers:options.includeTransfers===true,...(session?{resumeOnly:true,portalSessionToken:session.token}:{})}));}catch(error){if(session&&/unauthenticated|permission-denied/.test(String(error?.code||'')))try{sessionStorage.removeItem(portalSessionKey(normalized,'student'));}catch(_){}throw error;}savePortalSession(normalized,'student',result);return result;},
+      getStudentByCode:async(code,options={})=>{
+        const normalized=normalizeCode(code),epoch=portalEpoch(normalized,'student');
+        const current=()=>epoch===portalEpoch(normalized,'student')&&(!options.isCurrent||options.isCurrent());
+        const assertCurrent=()=>{if(!current())throw Object.assign(new Error('Student request superseded'),{code:'portal-request-stale'});};
+        assertCurrent();
+        if(!options.background){try{const binding=JSON.parse(localStorage.getItem('tm-student-push-binding')||'null');if(binding?.code&&binding.code!==normalized)await window.MFCloud.unregisterStudentPushToken(binding.code);}catch(_){}}
+        assertCurrent();
+        const session=options.resumeOnly===false?null:readPortalSession(normalized,'student');
+        if(options.resumeOnly===true&&!session)throw Object.assign(new Error('انتهت جلسة الطالب؛ ادخل بالكود مرة أخرى.'),{code:'unauthenticated'});
+        let result;
+        try{result=requireCompatibleBackend(await fetchPortalStudent({code:normalized,mode:'student',includeTransfers:options.includeTransfers===true,...(session?{resumeOnly:true,portalSessionToken:session.token}:{})}));}
+        catch(error){
+          if(current()&&session&&/unauthenticated|permission-denied/.test(String(error?.code||''))&&readPortalSession(normalized,'student')?.token===session.token)invalidatePortalSession(normalized,'student');
+          throw error;
+        }
+        assertCurrent();
+        // A concurrent successful request may have rotated the token already.
+        const stored=readPortalSession(normalized,'student');
+        if(!session||!stored||stored.token===session.token||stored.token===result?.portalSessionToken)savePortalSession(normalized,'student',result);
+        return result;
+      },
       getStudentResources:async code=>{
         const normalized=normalizeCode(code),payload=await portalPayload(normalized,{code:normalized});
         if(!calls.getStudentResources)throw new Error('Student resources service unavailable');
         return requireCompatibleBackend(await publicCallable('/api/resources/student',payload,calls.getStudentResources,8000,0));
       },
       getStudentCurriculum:async studentCode=>{const normalized=normalizeCode(studentCode);return calls.getStudentCurriculum(await portalPayload(normalized,{studentCode:normalized}));},
+      setLessonSummaryImage:payload=>calls.setLessonSummaryImage(payload),
+      getLessonSummaryImage:payload=>calls.getLessonSummaryImage(payload),
+      getStudentLessonSummaryImage:async(studentCode,collection,id)=>calls.getLessonSummaryImage(await portalPayload(normalizeCode(studentCode),{studentCode:normalizeCode(studentCode),collection,id})),
       getLectureContent:async(studentCode,lectureId)=>{const normalized=normalizeCode(studentCode);return calls.getLectureContent(await portalPayload(normalized,{studentCode:normalized,lectureId}));},
       recordLectureProgress:async(studentCode,lectureId,percent,sourceCollection='lectures')=>{const normalized=normalizeCode(studentCode);return calls.recordLectureProgress(await portalPayload(normalized,{studentCode:normalized,lectureId,percent,sourceCollection}));},
       getTheoryLectureAnalytics:lectureId=>{if(!calls.getTheoryLectureAnalytics)throw new Error('Lecture analytics service unavailable');return calls.getTheoryLectureAnalytics({lectureId});},
@@ -937,6 +982,48 @@
       createStudentTransferRequest:async payload=>{if(!calls.createStudentTransferRequest)throw new Error('Student transfer service unavailable');const normalized=normalizeCode(payload?.studentCode);return calls.createStudentTransferRequest(await portalPayload(normalized,{...payload,studentCode:normalized}));},
       reviewStudentTransferRequest:payload=>{if(!calls.reviewStudentTransferRequest)throw new Error('Student transfer review service unavailable');return calls.reviewStudentTransferRequest(payload||{});},
       uploadHomework:async(file,studentCode)=>{const normalized=normalizeCode(studentCode);if(!calls.prepareHomeworkUpload||!calls.registerHomeworkSubmission)throw new Error('Secure homework function is unavailable');const permit=await calls.prepareHomeworkUpload(await portalPayload(normalized,{studentCode:normalized,fileName:file.name,size:file.size,contentType:file.type}));const uploaded=await upload(file,`homework/${cleanDocId(normalized)}/${permit.uploadId}`,permit.safeName,true);const registered=await calls.registerHomeworkSubmission(await portalPayload(normalized,{studentCode:normalized,uploadId:permit.uploadId,...uploaded,fileName:file.name}));return {...uploaded,url:registered.fileUrl,path:registered.path};},
+      submitAssignmentFile:async(file,studentCode,assignmentId,state)=>{
+        const code=normalizeCode(studentCode);
+        const selectionVersion=state.selectionVersion||0;
+        if(!calls.prepareHomeworkUpload||!calls.registerHomeworkSubmission)throw new Error('Secure homework function is unavailable');
+        const payload=async data=>portalPayload(code,{studentCode:code,assignmentId,...data});
+        const identity=()=>({uploadId:state.permit.uploadId,attemptNumber:state.permit.attemptNumber,path:state.permit.path});
+        const register=async()=>{
+          const result=await calls.registerHomeworkSubmission(await payload({...identity(),fileName:state.boundName}));
+          return state.fileSelectionChanged?{...result,previousSubmission:true,previousFileName:state.boundName}:result;
+        };
+        const clear=()=>{state.permit=null;state.boundFile=null;state.boundName=null;state.fileSelectionChanged=false;};
+        state.onStage?.('preparing');
+        // Replacement must first settle or revoke the old grant atomically.
+        // A failed/unknown response leaves the old binding intact for recovery.
+        if(state.permit){
+          if(state.fileSelectionChanged||!state.boundFile||Date.now()>state.expiresAt){
+            if(!calls.abandonAssignmentHomeworkUpload)throw new Error('Secure replacement is unavailable');
+            const resolution=await calls.abandonAssignmentHomeworkUpload(await payload(identity()));
+            if(resolution.result){clear();return {...resolution.result,previousSubmission:true,previousFileName:resolution.fileName};}
+            if(resolution.abandoned!==true)throw new Error('Upload status is uncertain');
+            clear();
+            if((state.selectionVersion||0)!==selectionVersion){state.fileSelectionChanged=true;throw new Error('File selection changed. Retry with the selected file.');}
+          }else{
+            // Retry only the file originally bound to this grant.
+            try{return await register();}
+            catch(error){if(!String(error.code||'').includes('not-found'))throw error;}
+          }
+        }
+        if(!state.permit){
+          state.fileSelectionChanged=false;state.onStage?.('preparing');
+          state.permit=await calls.prepareHomeworkUpload(await payload({fileName:file.name,size:file.size,contentType:file.type}));
+          state.boundFile=file;state.boundName=file.name;
+          state.expiresAt=Date.now()+9*60*1000;
+        }
+        if(state.fileSelectionChanged)throw new Error('File selection changed. Retry to replace the previous upload safely.');
+        state.controller=new AbortController();state.onStage?.('uploading');
+        try{await upload(state.boundFile,`homework/${cleanDocId(code)}/${state.permit.uploadId}`,state.permit.safeName,true,null,state.controller.signal);}
+        finally{state.controller=null;state.onStage?.('ready');}
+        if(state.fileSelectionChanged)throw new Error('File selection changed. Retry to replace the previous upload safely.');
+        state.onStage?.('finalizing');return register();
+      },
+      getAssignmentHomeworkFile:async(submissionId,studentCode='')=>calls.getAssignmentHomeworkFile(studentCode?await portalPayload(normalizeCode(studentCode),{submissionId,studentCode:normalizeCode(studentCode)}):{submissionId}),
       submitAssignmentAnswer:async payload=>{if(!calls.submitAssignmentAnswer)throw new Error('Assignment answer service unavailable');const normalized=normalizeCode(payload?.studentCode);return calls.submitAssignmentAnswer(await portalPayload(normalized,{...payload,studentCode:normalized}));},
       remindMissingHomeworkAdmin:payload=>calls.remindMissingHomeworkAdmin(payload),
       reviewHomeworkSubmission:async payload=>{if(!calls.reviewHomeworkSubmission){const error=new Error('خدمة تصحيح الواجبات غير متاحة. يجب نشر Firebase Functions المتوافقة.');error.code='BACKEND_VERSION_MISMATCH';throw error;}return retryTransient(()=>calls.reviewHomeworkSubmission(payload||{}),1);},

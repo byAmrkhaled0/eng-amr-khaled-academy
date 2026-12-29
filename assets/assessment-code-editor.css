@@ -17,3 +17,6 @@
 [data-theme="dark"] .tm-assessment-code-gutter,[data-theme="dark"] .tm-assessment-code-editor-bar{border-color:#3a506a}
 @media(max-width:430px){.tm-assessment-code-viewport{grid-template-columns:34px minmax(0,1fr)}.tm-assessment-code-editor-bar{padding:7px 9px;font-size:10px}.tm-assessment-code-editor .tm-assessment-code-paint,.tm-assessment-code-editor textarea[data-assessment-code-editor],.tm-assessment-code-gutter>span{font-size:13px!important;line-height:23px!important}.tm-assessment-code-editor textarea[data-assessment-code-editor]{height:230px;min-height:184px!important}.tm-assessment-code-prompt{font-size:13px!important}}
 @media(forced-colors:active){.tm-assessment-code-editor .tm-assessment-code-paint{display:none}.tm-assessment-code-editor textarea[data-assessment-code-editor]{color:CanvasText!important;-webkit-text-fill-color:CanvasText;background:Canvas!important;caret-color:CanvasText}.tm-assessment-code-prompt span{color:CanvasText}}
+
+/* Keep long code inside its own scrollable box. */
+.tm-assessment-code-prompt{min-width:0;max-width:100%;overflow-x:auto;white-space:pre!important;overflow-wrap:normal!important;tab-size:4}

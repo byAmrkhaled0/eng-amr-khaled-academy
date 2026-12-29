@@ -21,13 +21,19 @@
   ],
   "icons": [
     {
-      "src": "/assets/technominds-logo.png",
+      "src": "/assets/pwa-icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/assets/pwa-icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/assets/technominds-logo.png",
+      "src": "/assets/pwa-icon-maskable-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"
@@ -38,7 +44,13 @@
       "name": "المعمل العملي",
       "short_name": "تشغيل الكود",
       "url": "/practical.html?source=pwa",
-      "icons": [{"src":"/assets/technominds-logo.png","sizes":"512x512","type":"image/png"}]
+      "icons": [
+        {
+          "src": "/assets/technominds-logo.png",
+          "sizes": "512x512",
+          "type": "image/png"
+        }
+      ]
     },
     {
       "name": "بوابة الطالب",

@@ -16,7 +16,16 @@
   }
 
   const editStudentV63=async function(code){
-    const student=(adminData.students||[]).find(item=>String(stCode(item))===String(code));if(!student)return aToast('الطالب غير موجود');
+    let student=(adminData.students||[]).find(item=>String(stCode(item))===String(code));
+    if(!student||student._searchOnly){
+      try{
+        const context=window.adminWorkspaceContext?.()||{};
+        const profile=await window.MFCloud.getStudentAdminProfile({studentCode:code,academicYear:context.academicYear,month:context.month});
+        if(!profile?.student)return aToast('الطالب غير موجود');
+        student={...student,...profile.student,_searchOnly:false};
+        window.__tmRememberAdminStudent?.(student);
+      }catch(error){return aToast(adminActionErrorMessage(error,'تعذر تحميل ملف الطالب.')); }
+    }
     document.getElementById('v63StudentEditor')?.remove();returnFocus=document.activeElement;
     const context=window.adminWorkspaceContext?.()||{academicYear:student.academicYear||'',term:student.term||'الترم الأول'};
     document.body.insertAdjacentHTML('beforeend',`<div class="admin-action-modal show" id="v63StudentEditor"><div class="admin-action-dialog student-editor-v63" role="dialog" aria-modal="true" aria-labelledby="studentEditorTitle"><button class="modal-close" type="button" onclick="closeStudentEditorV63()" aria-label="إغلاق">×</button><span class="kicker">ملف الطالب</span><h2 id="studentEditorTitle">تعديل بيانات ${safe(stName(student))}</h2><form id="studentEditorFormV63" class="grid"><div class="grid grid-2"><label class="field"><span>اسم الطالب</span><input name="name" maxlength="100" value="${safe(stName(student))}" required></label><label class="field"><span>كود الطالب</span><input value="${safe(stCode(student))}" readonly></label></div><div class="grid grid-2"><label class="field"><span>هاتف الطالب</span><input name="studentPhone" inputmode="tel" maxlength="20" value="${safe(student.studentPhone||'')}"></label><label class="field"><span>هاتف ولي الأمر</span><input name="parentPhone" inputmode="tel" maxlength="20" value="${safe(student.parentPhone||'')}" required></label></div><div class="grid grid-2"><label class="field"><span>المسار</span><select name="grade">${GRADES.map(grade=>`<option ${adminSameAcademic(grade,student.grade)?'selected':''}>${safe(grade)}</option>`).join('')}</select></label><label class="field"><span>المجموعة</span><select name="scheduleId">${groupOptionsFor(student.grade,student.group)}</select></label></div><div class="grid grid-2"><label class="field"><span>العام الدراسي</span><input name="academicYear" maxlength="20" value="${safe(student.academicYear||context.academicYear)}" required></label><label class="field"><span>الترم</span><select name="term"><option ${String(student.term||context.term)==='الترم الأول'?'selected':''}>الترم الأول</option><option ${String(student.term||context.term)==='الترم الثاني'?'selected':''}>الترم الثاني</option></select></label></div><label class="field"><span>ملاحظات المدرس</span><textarea name="notes" maxlength="3000" rows="4">${safe(student.notes||'')}</textarea></label><label class="option-card"><input name="active" type="checkbox" ${student.active!==false?'checked':''}> حساب الطالب نشط</label><div class="form-state" id="studentEditorStateV63" aria-live="polite"></div><div class="booking-step-actions"><button class="btn ghost" type="button" onclick="closeStudentEditorV63()">إلغاء</button><button class="btn primary" type="submit">حفظ البيانات</button></div></form><section class="motivation-admin-v63"><div><span class="kicker">تحفيز مستقل عن الدرجات</span><h3>نقاط التحفيز الشهرية</h3><p>الإضافة والخصم لا يغيران متوسط الواجبات أو الامتحانات.</p></div><div class="motivation-balance-v63" id="motivationBalanceV63">جارٍ تحميل الرصيد…</div><form id="motivationFormV63" class="grid"><div class="grid grid-2"><label class="field"><span>الشهر</span><input name="month" value="${safe(context.month||student.month||'')}" maxlength="40" required></label><label class="field"><span>النقاط (+ إضافة / - خصم)</span><input name="points" type="number" inputmode="numeric" min="-1000" max="1000" step="1" required></label></div><label class="field"><span>السبب</span><select name="reason" required><option value="">اختر السبب</option><option>حضور منتظم</option><option>حل الواجب</option><option>تفوق في الامتحان</option><option>مشاركة داخل الحصة</option><option>التطبيق العملي</option><option>الالتزام والسلوك</option><option>مساعدة الزملاء</option><option>سبب إضافي</option></select></label><label class="field"><span>ملاحظة اختيارية</span><textarea name="motivationNotes" rows="2" maxlength="800"></textarea></label><div class="form-state" id="motivationStateV63" aria-live="polite"></div><button class="btn primary" type="submit">تسجيل حركة النقاط</button></form><div id="motivationHistoryV63" class="motivation-history-v63"></div></section></div></div>`);
@@ -28,7 +37,7 @@
       const updated={...student,name:String(values.name||'').trim(),studentName:String(values.name||'').trim(),studentPhone:phoneDigits(values.studentPhone),parentPhone:phoneDigits(values.parentPhone),grade:values.grade,group:selectedGroup?.name||selectedGroup?.group||'',groupId:selectedGroup?.id||'',scheduleId:selectedGroup?.id||selectedGroup?.scheduleId||'',scheduleDays:selectedGroup?.days||'',scheduleStartTime:selectedGroup?.startTime||'',scheduleEndTime:selectedGroup?.endTime||'',groupAssignmentPending:!selectedGroup,academicYear:values.academicYear,term:values.term,notes:String(values.notes||'').trim(),active:form.elements.active.checked};
       if(!updated.name||updated.parentPhone.length<10){state.className='form-state error';state.textContent='اكتب اسم الطالب ورقم ولي أمر صحيحًا.';return;}
       button.disabled=true;button.classList.add('is-loading');state.className='form-state loading';state.textContent='جارٍ حفظ بيانات الطالب…';
-      try{if(!window.MFCloud?.saveStudent)throw new Error('Student service unavailable');await window.MFCloud.saveStudent(updated);Object.assign(student,updated);saveData(adminData);state.className='form-state success';state.textContent='تم حفظ البيانات بنجاح.';aToast('تم تحديث بيانات الطالب');setTimeout(()=>{closeStudentEditor();renderStudents();},350);}
+      try{if(!window.MFCloud?.saveStudent)throw new Error('Student service unavailable');await window.MFCloud.saveStudent(updated);Object.assign(student,updated);adminRosterState.upsert(student);adminPaymentPeriods.signature='';saveData(adminData);state.className='form-state success';state.textContent='تم حفظ البيانات بنجاح.';aToast('تم تحديث بيانات الطالب');setTimeout(()=>{closeStudentEditor();renderStudents();},350);}
       catch(error){state.className='form-state error';state.textContent=adminActionErrorMessage(error,'تعذر حفظ بيانات الطالب. احتفظنا بالقيم للمحاولة مرة أخرى.');}
       finally{button.disabled=false;button.classList.remove('is-loading');}
     };
@@ -50,9 +59,88 @@
     document.querySelector('#v63StudentEditor input[name="name"]')?.focus();
   };
 
-  const serverStudentSearch=()=>{clearTimeout(serverSearchTimer);serverSearchTimer=setTimeout(async()=>{const input=document.getElementById('studentSearchAdmin'),box=document.getElementById('studentsTableBox'),query=String(input?.value||'').trim();if(!box)return;if(query.length<2){let rows=(adminData.students||[]).map(normalizeStudent);const grade=document.getElementById('studentGradeAdmin')?.value||'all',pay=document.getElementById('studentPayAdmin')?.value||'all';if(grade!=='all')rows=rows.filter(row=>adminSameAcademic(row.grade,grade));if(pay==='paid')rows=rows.filter(row=>row.paid);if(pay==='unpaid')rows=rows.filter(row=>!row.paid);box.innerHTML=studentsTable(rows);hydrateIcons();return;}box.innerHTML='<div class="portal-loading"><span></span><b>بحث في جميع الطلاب…</b></div>';try{const grade=document.getElementById('studentGradeAdmin')?.value||'',rows=await window.MFCloud.searchStudentsAdmin({query,grade:grade==='all'?'':grade});box.innerHTML=studentsTable((rows||[]).map(normalizeStudent));hydrateIcons();}catch(error){box.innerHTML=`<div class="portal-empty"><h3>تعذر البحث</h3><p>${safe(adminActionErrorMessage(error,'حاول مرة أخرى.'))}</p></div>`;}},260);};
+  const searchGeneration=window.TMAdminRoster.latestRequest();
+  let filters={query:'',grade:'all',pay:'all',year:'all',term:'all'},remoteRows=[],nextCursor=null;
+  window.__tmRememberAdminStudent=row=>{
+    const code=String(stCode(row)),students=adminData.students||(adminData.students=[]);
+    const index=students.findIndex(student=>String(stCode(student))===code);
+    const merged=adminRosterState.mergeStudentRecord(index<0?undefined:students[index],row);
+    adminRosterState.remember([merged]);
+    if(index<0)students.push(merged);else students[index]=merged;
+  };
+  const hasStudentFilter=()=>filters.year!=='all'||['studentSearchAdmin','studentGradeAdmin','studentPayAdmin','studentTermAdmin'].some(id=>{
+    const value=document.getElementById(id)?.value||'';return id==='studentSearchAdmin'?!!value.trim():!!value&&value!=='all';
+  });
+  const syncPaging=()=>{const button=document.getElementById('loadMoreStudentsV637');if(button)button.closest('.student-pagination-v637').hidden=hasStudentFilter();};
+  const serverStudentSearch=(cursor=null)=>{
+    const inputNow=document.getElementById('studentSearchAdmin');
+    if(inputNow)filters={query:inputNow.value.trim(),grade:document.getElementById('studentGradeAdmin')?.value||'all',
+      pay:document.getElementById('studentPayAdmin')?.value||'all',year:document.getElementById('studentYearAdmin')?.value||'all',
+      term:document.getElementById('studentTermAdmin')?.value||'all'};
+    syncPaging();
+    clearTimeout(serverSearchTimer);
+    const generation=searchGeneration.next();
+    serverSearchTimer=setTimeout(async()=>{
+      const input=document.getElementById('studentSearchAdmin'),box=document.getElementById('studentsTableBox');
+      if(!box||!input)return;
+      const current=()=>searchGeneration.isCurrent(generation)&&box.isConnected;
+      const remote=filters.query.length>=2||filters.grade!=='all'||filters.pay!=='all'||filters.year!=='all'||filters.term!=='all';
+      if(!remote){
+        remoteRows=[];nextCursor=null;adminRosterState.rememberSearch([]);
+        box.innerHTML=studentsTable((adminData.students||[]).map(normalizeStudent));hydrateIcons();loadAdminPaymentStatuses();return;
+      }
+      if(!cursor)box.innerHTML='<div class="portal-loading"><span></span><b>بحث في جميع الطلاب…</b></div>';
+      try{
+        const context=window.adminWorkspaceContext?.()||{};
+        const result=await window.MFCloud.searchStudentsAdmin({paged:true,query:filters.query,grade:filters.grade==='all'?'':filters.grade,
+          paymentStatus:filters.pay,studentYear:filters.year,term:filters.term,academicYear:context.academicYear,month:context.month,cursor});
+        if(!current())return;
+        remoteRows=cursor?[...new Map([...remoteRows,...result.rows].map(row=>[stCode(row),row])).values()]:result.rows;
+        nextCursor=result.nextCursor;adminRosterState.rememberSearch(remoteRows);
+        box.innerHTML=studentsTable(remoteRows)+(nextCursor?'<button class="btn ghost" type="button" data-student-search-more>الصفحة التالية</button>':'')+
+          (result.incompleteExact?'<p role="status">نتائج الهاتف كثيرة. استخدم كود الطالب لتحديده.</p>':'');
+        box.querySelector('[data-student-search-more]')?.addEventListener('click',()=>serverStudentSearch(nextCursor));hydrateIcons();
+      }catch(error){if(current()){box.innerHTML='<p role="alert">تعذر البحث. حاول مرة أخرى.</p>';const retry=document.createElement('button');retry.type='button';retry.textContent='إعادة المحاولة';retry.onclick=()=>serverStudentSearch(cursor);box.append(retry);}}
+    },cursor?0:260);
+  };
+  // Delegate at capture time so earlier renderer versions cannot repaint
+  // payment-filtered results from the partial local roster.
+  for(const type of ['input','change'])document.addEventListener(type,event=>{
+    if(!event.target.matches?.('#studentSearchAdmin,#studentGradeAdmin,#studentPayAdmin,#studentYearAdmin,#studentTermAdmin'))return;
+    event.stopImmediatePropagation();serverStudentSearch();
+  },true);
+  // Search results are transient. Fetch the complete authorized record before
+  // any action can mutate it, without merging search projections into the roster.
+  document.addEventListener('click',async event=>{
+    const button=event.target.closest('#studentsTableBox [data-tm-action]');
+    if(!button)return;
+    let code;try{code=String(JSON.parse(button.dataset.tmArgs||'[]')[0]||'');}catch(_){return;}
+    if(!adminRosterState.searchRow(code)||(adminData.students||[]).some(row=>String(stCode(row))===code))return;
+    event.preventDefault();event.stopImmediatePropagation();button.disabled=true;
+    const ticket=adminRosterState.ticket();
+    try{
+      const context=window.adminWorkspaceContext?.()||{},profile=await window.MFCloud.getStudentAdminProfile({studentCode:code,academicYear:context.academicYear,month:context.month});
+      if(!profile?.student||ticket!==adminRosterState.ticket()||!button.isConnected)return;
+      window.__tmRememberAdminStudent({...profile.student,_searchOnly:false});button.disabled=false;button.click();
+    }catch(error){aToast(adminActionErrorMessage(error,'تعذر تحميل ملف الطالب.'));}
+    finally{button.disabled=false;}
+  },true);
+  const restoreFilters=()=>{
+    const q=document.getElementById('studentSearchAdmin'),g=document.getElementById('studentGradeAdmin'),p=document.getElementById('studentPayAdmin');
+    if(!q||!g||!p)return;
+    q.value=filters.query;g.value=filters.grade;p.value=filters.pay;
+    const year=document.getElementById('studentYearAdmin'),term=document.getElementById('studentTermAdmin');
+    if(year)year.value=filters.year;if(term)term.value=filters.term;
+    // Older workspace renderers also bind local filters. Own these events so
+    // a stale local handler cannot replace a completed authoritative search.
+    for(const control of [q,g,p,year,term])if(control){
+      const handle=event=>{event.stopImmediatePropagation();serverStudentSearch();};
+      control.addEventListener('input',handle,true);control.addEventListener('change',handle,true);
+    }
+    if(filters.query||filters.grade!=='all'||filters.pay!=='all'||filters.year!=='all'||filters.term!=='all')serverStudentSearch();
+  };
   const installOverviewNotifications=()=>{if(window.__renderOverviewV637Base||typeof window.renderOverview!=='function')return;window.__renderOverviewV637Base=window.renderOverview;window.renderOverview=function(){window.__renderOverviewV637Base();const root=document.getElementById('adminContent'),items=(adminData.adminNotifications||[]).slice(0,12);if(!root)return;const metrics=root.querySelector('.admin-home-activity')||root.querySelector('.admin-home-widgets')||root.querySelector('.admin-metric-grid'),target=metrics||root;target.insertAdjacentHTML(metrics?'beforeend':'afterbegin',`<section class="card admin-notifications-v637 admin-notifications-v68 ${items.length?'has-items':'is-empty'}"><div><span class="kicker">تحديثات لحظية</span><h3>تسليمات ومحاولات جديدة</h3></div><button class="small-btn ghost" id="readAdminNotificationsV637" type="button" ${items.length?'':'hidden'}>تحديد الكل كمقروء</button><div>${items.length?items.map(item=>`<button type="button" data-notification-section="${item.type==='homework'?'assignments':item.type==='exam'?'exams':'students'}" class="${item.read?'read':''}"><b>${safe(item.title)}</b><span>${safe(item.studentName||item.studentCode||'طالب')}</span></button>`).join(''):'<p><span data-icon="check-circle"></span> لا توجد تحديثات جديدة الآن.</p>'}</div></section>`);root.querySelectorAll('[data-notification-section]').forEach(button=>button.onclick=()=>goAdminSection(button.dataset.notificationSection));const readButton=document.getElementById('readAdminNotificationsV637');if(readButton)readButton.onclick=()=>{(adminData.adminNotifications||[]).forEach(item=>item.read=true);saveData(adminData);renderOverview();};hydrateIcons();};};
-  const install=()=>{installOverviewNotifications();window.editStudent=editStudentV63;window.refreshStudentsTable=serverStudentSearch;if(!window.__renderStudentsV637Base&&typeof window.renderStudents==='function'){window.__renderStudentsV637Base=window.renderStudents;window.renderStudents=function(){window.__renderStudentsV637Base();const box=document.getElementById('studentsTableBox');if(!box)return;box.insertAdjacentHTML('afterend','<div class="student-pagination-v637"><button class="btn ghost" id="loadMoreStudentsV637" type="button">تحميل طلاب أقدم</button><small>يتم تحميل الصفحات عند الطلب للحفاظ على سرعة اللوحة.</small></div>');document.getElementById('loadMoreStudentsV637').onclick=async event=>{const button=event.currentTarget;button.disabled=true;button.classList.add('is-loading');try{let page=await window.MFCloud.getAdminCollectionPage({collection:'students',pageSize:100,cursor:studentsPagingStarted?studentsPageCursor:null});studentsPagingStarted=true;studentsPageCursor=page.nextCursor;const map=new Map((adminData.students||[]).map(row=>[stCode(row),row]));(page.rows||[]).forEach(row=>map.set(stCode(row),{...(map.get(stCode(row))||{}),...row}));adminData.students=[...map.values()];saveData(adminData);document.getElementById('studentsTableBox').innerHTML=studentsTable(adminData.students.map(normalizeStudent));hydrateIcons();if(!studentsPageCursor){button.textContent='تم تحميل جميع الطلاب';button.disabled=true;return;}aToast(`تم تحميل ${(page.rows||[]).length} طالب`);}catch(error){aToast(adminActionErrorMessage(error,'تعذر تحميل الصفحة التالية.'));}finally{button.classList.remove('is-loading');if(studentsPageCursor)button.disabled=false;}};};}};
+  const install=()=>{installOverviewNotifications();window.editStudent=editStudentV63;window.refreshStudentsTable=serverStudentSearch;if(!window.__renderStudentsV637Base&&typeof window.renderStudents==='function'){window.__renderStudentsV637Base=window.renderStudents;window.renderStudents=function(){window.__renderStudentsV637Base();restoreFilters();const box=document.getElementById('studentsTableBox');if(!box)return;box.insertAdjacentHTML('afterend','<div class="student-pagination-v637"><button class="btn ghost" id="loadMoreStudentsV637" type="button">تحميل طلاب أقدم</button><small>يتم تحميل الصفحات عند الطلب للحفاظ على سرعة اللوحة.</small></div>');syncPaging();document.getElementById('loadMoreStudentsV637').onclick=async event=>{const button=event.currentTarget;if(hasStudentFilter())return;button.disabled=true;button.classList.add('is-loading');try{const ticket=adminRosterState.ticket();let page=await window.MFCloud.getAdminCollectionPage({collection:'students',pageSize:100,cursor:studentsPagingStarted?studentsPageCursor:null});if(ticket!==adminRosterState.ticket()||hasStudentFilter()||!button.isConnected)return;studentsPagingStarted=true;studentsPageCursor=page.nextCursor;const map=new Map((adminData.students||[]).map(row=>[stCode(row),row]));adminRosterState.remember(page.rows||[],ticket);(page.rows||[]).forEach(row=>map.set(stCode(row),window.TMAdminRoster.mergeStudentRecord(map.get(stCode(row)),row)));adminData.students=[...map.values()];saveData(adminData);document.getElementById('studentsTableBox').innerHTML=studentsTable(adminData.students.map(normalizeStudent));hydrateIcons();if(!studentsPageCursor){button.textContent='تم تحميل جميع الطلاب';button.disabled=true;return;}aToast(`تم تحميل ${(page.rows||[]).length} طالب`);}catch(error){aToast(adminActionErrorMessage(error,'تعذر تحميل الصفحة التالية.'));}finally{button.classList.remove('is-loading');if(studentsPageCursor)button.disabled=false;}};};}};
   install();
   document.addEventListener('DOMContentLoaded',()=>setTimeout(install,0));
 

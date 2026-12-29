@@ -9,7 +9,8 @@ const root = path.resolve(__dirname, '..');
 const requiredFiles = [
   'index.html', 'student.html', 'parent.html', 'exams.html', 'teacher-login.html', 'learning-path.html', 'about.html', 'theory-lectures.html',
   'assets/app.js', 'assets/admin-entry.js', 'assets/admin.js', 'assets/v53-upgrades.js', 'assets/v55-admin.js', 'assets/v64-admin-operations.js', 'assets/v55.css', 'assets/v56-fixes.js', 'assets/v56.css', 'assets/amr-khaled-profile.jpeg', 'assets/amr-khaled-profile.webp',
-  'assets/firebase-sync.js', 'assets/firebase-config.js', 'assets/technominds-logo.png', 'assets/v67-learning-hub.css',
+  'assets/firebase-sync.js', 'assets/firebase-config.js', 'assets/technominds-logo.png', 'assets/amr-khaled-portfolio-logo.webp', 'assets/v67-learning-hub.css', 'assets/public-redesign.css', 'assets/public-experience.css', 'assets/eng-amr-khaled-suit-cutout.webp',
+  'assets/eng-amr-khaled-about.webp', 'assets/track-photos/programming.webp', 'assets/track-photos/ai.webp', 'assets/track-photos/robotics.webp', 'assets/track-photos/electronics.webp',
   'firestore.rules', 'storage.rules', 'firestore.indexes.json', 'firebase.json',
   'functions/index.js', 'functions/package.json', 'service-worker.js', 'site-manifest.json', 'teacher-manifest.json', 'offline.html',
   'practical.html', 'assets/practical.js', 'assets/v60-technominds.css', 'assets/v61-design.css', 'assets/v60-payments.js', 'assets/v60-admin-workflow.js', 'functions/payment-domain.js', 'functions/lib/student-access.js', 'functions/lib/student-identity.js',
@@ -215,11 +216,12 @@ if (manifest.display !== 'standalone' || manifest.scope !== '/' || !Array.isArra
 if (!manifest.icons.some(icon => String(icon.purpose || '').includes('maskable') && icon.sizes === '512x512')) fail('Maskable PWA icon is missing');
 const sw = read('service-worker.js');
 const appShellSource = sw.slice(0,sw.indexOf('];')+2);
-if (!/technominds-v70-0-11-complete-report/.test(sw) || !sw.includes('/assets/v61-design.css') || !sw.includes('/assets/v67-learning-hub.css') || !sw.includes('/assets/v674-admin.css') || !sw.includes('/assets/v53-upgrades.js') || !sw.includes('/assets/curriculum-student.js') || !sw.includes('/assets/technominds-logo.png') || !sw.includes("'/practical.html'") || !sw.includes('/learning-path.html') || !sw.includes('/about.html')) fail('Service worker app shell or sensitive portal exclusions are incomplete');
-if (/xlsx|assets\/admin\.js|teacher-login\.html|html5-qrcode/.test(appShellSource) || !sw.includes("if(cached&&url.searchParams.get('v')===ASSET_VERSION)return cached")) fail('Lazy tools or repeat-visit caching are incomplete');
+if (!/technominds-v70-0-11-complete-report/.test(sw) || !sw.includes('/assets/v61-design.css') || !sw.includes('/assets/v67-learning-hub.css') || !sw.includes('/assets/v674-admin.css') || !sw.includes('/assets/v53-upgrades.js') || !sw.includes('/assets/curriculum-student.js') || !sw.includes('/assets/technominds-logo.png') || !sw.includes('/assets/techno-assistant.svg') || !sw.includes('/assets/public-redesign.css') || !sw.includes('/assets/eng-amr-khaled-suit-cutout.webp') || !sw.includes("'/practical.html'") || !sw.includes('/learning-path.html') || !sw.includes('/about.html')) fail('Service worker app shell or sensitive portal exclusions are incomplete');
+if (/xlsx|assets\/admin\.js|teacher-login\.html|html5-qrcode/.test(appShellSource) || !sw.includes("url.searchParams.get('rev')===revision")) fail('Lazy tools or repeat-visit caching are incomplete');
 if (!/<script\b(?=[^>]*\bdefer)(?=[^>]*src="https:\/\/www\.gstatic\.com\/firebasejs\/)/.test(read('index.html'))) fail('Firebase scripts are not downloaded in parallel with deferred execution');
 const upgrade = read('assets/v53-upgrades.js');
-if (!upgrade.includes('beforeinstallprompt') || !upgrade.includes('إضافة إلى الشاشة الرئيسية') || !upgrade.includes('navigator.standalone')) fail('Mobile install handling is incomplete');
+const installController = read('assets/pwa-install.js');
+if (!installController.includes('beforeinstallprompt') || !installController.includes('event.prompt()') || !installController.includes('navigator.standalone') || !upgrade.includes('إضافة إلى الشاشة الرئيسية') || !upgrade.includes('TechnoMindsInstall')) fail('Mobile install handling is incomplete');
 if (!read('assets/app.js').includes('renderBookingScheduleOptions') || !read('index.html').includes('bookingScheduleId')) fail('Booking schedule linkage is incomplete');
 if (!read('assets/firebase-sync.js').includes('calls.getPublicBookingSchedules({})') || !functionsSource.includes('exports.getPublicBookingSchedules')) fail('Public booking schedules must load through the sanitized callable');
 if (/24\/7/.test(read('index.html')) || /24\/7/.test(read('assets/app.js'))) fail('Ambiguous 24/7 student portal label is still present');

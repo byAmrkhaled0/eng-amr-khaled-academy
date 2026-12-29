@@ -25,6 +25,26 @@
   return boot;
  }
  const studentEntry=!!document.getElementById('studentSearchForm');
+ // The viewer is needed only when an authorized lecture summary is opened.
+ if(studentEntry){
+  let summaryPending=false;
+  document.addEventListener('click',async event=>{
+   const trigger=event.target.closest('[data-summary-collection][data-summary-id]:not([data-summary-manage])');
+   if(!trigger||window.TMLessonSummaryViewerReady)return;
+   event.preventDefault();event.stopImmediatePropagation();
+   if(summaryPending)return;
+   summaryPending=true;trigger.setAttribute('aria-busy','true');
+   let status=trigger.nextElementSibling;
+   if(!status?.matches('[data-summary-load-status]')){status=document.createElement('span');status.dataset.summaryLoadStatus='';status.setAttribute('role','status');trigger.after(status);}
+   status.textContent='جاري تجهيز الملخص…';
+   try{
+    await window.loadLazyScript('lesson-summary-viewer','assets/lesson-summary-ui.js',()=>!!window.TMLessonSummaryViewerReady);
+    status.remove();
+    if(trigger.isConnected&&trigger.getClientRects().length)trigger.click();
+   }catch(_){status.textContent='تعذر فتح الملخص. اضغط على الزر للمحاولة مرة أخرى.';}
+   finally{summaryPending=false;trigger.removeAttribute('aria-busy');}
+  },true);
+ }
  const accountReady=()=>!!window.TMAccount&&(!studentEntry||!!window.TMAccountDomain&&!!window.TMResults);
  let accountBoot=null;
  function loadAccount(){

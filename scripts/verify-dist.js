@@ -42,6 +42,9 @@ for (const name of htmlFiles) {
 }
 
 const login = fs.existsSync(path.join(dist, 'teacher-login.html')) ? fs.readFileSync(path.join(dist, 'teacher-login.html'), 'utf8') : '';
+try {
+  require('./testing/teacher-login-encoding').assertTeacherLoginEncoding(fs.readFileSync(path.join(dist,'teacher-login.html')),'dist/teacher-login.html');
+} catch(error) { failures.push('Teacher login copy or UTF-8 invalid: '+error.message); }
 const worker = fs.existsSync(path.join(dist, 'service-worker.js')) ? fs.readFileSync(path.join(dist, 'service-worker.js'), 'utf8') : '';
 if (!login.includes(`v60-payments.js?v=${releaseVersion}`)) failures.push('Payment UI is not in the built admin page');
 if (!login.includes(`v60-admin-workflow.js?v=${releaseVersion}`)) failures.push('Exam, assignment, and theory lecture UI is not in the built admin page');

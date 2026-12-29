@@ -21,12 +21,13 @@ async function createAdminDOM(){
   if(/firebase-(?:config|sync)|offline-attendance/.test(source))continue;
   vm.runInContext(fs.readFileSync(path.join(root,source),'utf8'),context,{filename:source});
  }
+ const startLive=vm.runInContext('startAdminLiveData',context);
  vm.runInContext(fs.readFileSync(path.join(root,'scripts/browser/attendance-fixture.js'),'utf8'),context);
  for(let waited=0; !window.document.getElementById('adminContent') && waited<5000; waited+=25){
   await tick(25);
  }
  if(!window.document.getElementById('adminContent')) throw new Error('Admin DOM did not initialize within 5000ms');
  const run=source=>vm.runInContext(source,context);
- return {window,document:window.document,errors,run,tick,close(){observers.forEach(observer=>observer.disconnect());window.close();}};
+ return {window,document:window.document,errors,run,tick,startLive,close(){observers.forEach(observer=>observer.disconnect());window.close();}};
 }
 module.exports={createAdminDOM,tick};

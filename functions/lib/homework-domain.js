@@ -15,6 +15,15 @@ function submissionIdForAttempt(lockId, attemptNumber) {
   return Number(attemptNumber) === 1 ? lockId : `${lockId}_attempt_${Number(attemptNumber)}`;
 }
 
+// Legacy records may contain numeric strings. Empty values must never become
+// option zero through JavaScript's Number coercion.
+function objectiveIndex(value, choices) {
+  if (!Array.isArray(choices) || choices.length < 2 || choices.length > 8) return null;
+  if (typeof value !== 'number' && !(typeof value === 'string' && /^\d+$/.test(value))) return null;
+  const index = Number(value);
+  return Number.isSafeInteger(index) && index >= 0 && index < choices.length ? index : null;
+}
+
 function decideHomeworkAttempt({ lock = null, legacySubmissionExists = false, grant = null } = {}) {
   const submittedAttempts = Math.max(
     legacySubmissionExists ? 1 : 0,
@@ -90,6 +99,7 @@ function publicHomeworkProjection(submission = {}, now = Date.now()) {
 }
 
 module.exports = {
+  objectiveIndex,
   homeworkLockId,
   submissionIdForAttempt,
   decideHomeworkAttempt,
