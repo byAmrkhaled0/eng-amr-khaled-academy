@@ -42,7 +42,20 @@ for (const name of htmlFiles) {
 }
 
 const login = fs.existsSync(path.join(dist, 'teacher-login.html')) ? fs.readFileSync(path.join(dist, 'teacher-login.html'), 'utf8') : '';
+try {
+  require('./testing/teacher-login-encoding').assertTeacherLoginEncoding(fs.readFileSync(path.join(dist,'teacher-login.html')),'dist/teacher-login.html');
+} catch(error) { failures.push('Teacher login copy or UTF-8 invalid: '+error.message); }
 const worker = fs.existsSync(path.join(dist, 'service-worker.js')) ? fs.readFileSync(path.join(dist, 'service-worker.js'), 'utf8') : '';
+try {
+  const revisions=JSON.parse(worker.match(/const ASSET_REVISIONS = (\{[^\n]*\});/)[1]);
+  const cached=JSON.parse(worker.match(/const SHELL_ASSET_DEPENDENCIES = (\[[^\n]*\]);/)[1]);
+  const expected=require('./asset-revisions').shellDependencies(dist,fs.readFileSync(path.join(root,'service-worker.js'),'utf8'),revisions);
+  for(const asset of expected) {
+    if(!cached.includes(asset)||!fs.existsSync(path.join(dist,asset)))failures.push('Missing offline dependency: '+asset);
+  }
+  for(const asset of ['/assets/student-core.bundle.css','/assets/parent-core.bundle.css'])
+    if(!cached.includes(asset))failures.push('Missing portal bundle in offline shell: '+asset);
+} catch(error) { failures.push('Offline shell graph invalid: '+error.message); }
 if (!login.includes(`v60-payments.js?v=${releaseVersion}`)) failures.push('Payment UI is not in the built admin page');
 if (!login.includes(`v60-admin-workflow.js?v=${releaseVersion}`)) failures.push('Exam, assignment, and theory lecture UI is not in the built admin page');
 if (!worker.includes(releaseCacheName)) failures.push('Built service worker cache version is stale');

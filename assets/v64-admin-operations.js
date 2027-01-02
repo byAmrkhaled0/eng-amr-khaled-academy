@@ -101,14 +101,140 @@
   function localOperationsPreview(){const students=(adminData.students||[]).filter(row=>row.active!==false),date=today(),attendance=[],homework=(adminData.homeworkSubmissions||[]).filter(row=>row.needsManualReview===true),exams=(adminData.examAttempts||[]).filter(row=>row.needsManualReview===true||row.status==='pending_manual');return {date,students,attendance,attendanceKnown:false,sessions:[],corrections:{homework,exams,total:homework.length+exams.length},alerts:{pendingBookings:(adminData.bookings||[]).filter(row=>row.status==='pending').length,pendingTransfers:(adminData.studentTransferRequests||[]).filter(row=>!row.status||row.status==='pending').length,unpaidStudents:'—',unrecordedToday:'—',atRisk:[]}};}
   function paintOperations(root,data,syncing=false){root.innerHTML=`${kpis(data)}${syncing?'<p class="operations-sync-note">جارٍ تحديث الأرقام في الخلفية…</p>':''}<div class="operations-tabs" role="tablist"><button type="button" class="active" data-operation-tab="daily">حصة اليوم</button><button type="button" data-operation-tab="corrections">التصحيح</button><button type="button" data-operation-tab="alerts">التنبيهات</button><button type="button" data-operation-tab="reports">التقارير</button></div><div id="operationsTabBody">${dailyPanel(data)}</div>`;root.querySelectorAll('[data-operation-tab]').forEach(button=>button.onclick=()=>{root.querySelectorAll('[data-operation-tab]').forEach(item=>(item.classList.toggle('active',item===button),item.setAttribute('aria-pressed',String(item===button))));const tab=button.dataset.operationTab,body=document.getElementById('operationsTabBody');body.innerHTML=tab==='daily'?dailyPanel(operationsData||data):tab==='corrections'?correctionRows(operationsData||data):tab==='alerts'?alertsPanel(operationsData||data):reportPanel(operationsData||data);bindOperationsForms();hydrateIcons();});bindOperationsForms();hydrateIcons();}
   window.renderOperations=function(){content(`<div class="section-head compact-admin-head"><div><span class="kicker"><span data-icon="bar-chart"></span> مركز العمل</span><h2 class="section-title">إدارة يومك من شاشة واحدة</h2><p class="section-desc">الحصة، التصحيح، التنبيهات والتقارير بدون تكرار البيانات بين الأقسام.</p></div><button class="btn ghost" type="button" onclick="refreshOperations(true)">تحديث</button></div><div id="operationsRoot"></div>`);const root=document.getElementById('operationsRoot');if(operationsData&&Date.now()-operationsLoadedAt<60000){paintOperations(root,operationsData,false);return;}paintOperations(root,operationsData||localOperationsPreview(),true);refreshOperations(false);};
-  window.renderClassroom=function(){content(`<div class="section-head compact-admin-head"><div><span class="kicker"><span data-icon="calendar"></span> حصة اليوم</span><h2 class="section-title">ابدأ الحصة وسجّل كل شيء من مكان واحد</h2><p class="section-desc">اختر المجموعة والتاريخ، ثم سجّل الحضور أو الغياب والتطبيق العملي لكل طالب.</p></div><button class="btn ghost" type="button" onclick="refreshClassroom(true)">تحديث</button></div><div id="classroomRoot"></div>`);const root=document.getElementById('classroomRoot'),preview=operationsData||localOperationsPreview();root.innerHTML=`${dailyPanel(preview)}${operationsData?'':'<p class="operations-sync-note">جارٍ تحديث حصص اليوم…</p>'}`;bindOperationsForms();hydrateIcons();if(!operationsData||Date.now()-operationsLoadedAt>=60000)refreshClassroom(false);};
-  window.refreshClassroom=async function(force=false){const root=document.getElementById('classroomRoot');if(!root)return;if(!force&&operationsData&&Date.now()-operationsLoadedAt<60000){root.innerHTML=dailyPanel(operationsData);bindOperationsForms();hydrateIcons();return;}try{operationsData=await window.MFCloud.getAdminOperationsDashboard({date:today()});operationsLoadedAt=Date.now();if(document.getElementById('classroomRoot')===root){root.innerHTML=dailyPanel(operationsData);bindOperationsForms();hydrateIcons();}}catch(error){root.innerHTML=`${empty(adminActionErrorMessage(error,'تعذر تحميل حصة اليوم.'))}<button type="button" class="btn primary" onclick="refreshClassroom(true)">إعادة المحاولة</button>`;}};
+  window.renderClassroom=function(){content(`<div class="section-head compact-admin-head"><div><span class="kicker"><span data-icon="calendar"></span> حصة اليوم</span><h2 class="section-title">ابدأ الحصة وسجّل كل شيء من مكان واحد</h2><p class="section-desc">اختر المجموعة والتاريخ، ثم سجّل الحضور أو الغياب والتطبيق العملي لكل طالب.</p></div><button class="btn ghost" type="button" onclick="refreshClassroom(true)">تحديث</button></div><div id="classroomRoot"></div>`);const root=document.getElementById('classroomRoot'),preview=classroomData||operationsData||localOperationsPreview();root.innerHTML=`${dailyPanel(preview)}${operationsData?'':'<p class="operations-sync-note">جارٍ تحديث حصص اليوم…</p>'}`;bindOperationsForms();hydrateIcons();if(!classroomData||Date.now()-classroomLoadedAt>=60000)refreshClassroom(false);};
+  let classroomData=null,classroomLoadedAt=0,classroomRequest=null;
+  window.refreshClassroom=async function(force=false){
+    const root=document.getElementById('classroomRoot'),date=today();if(!root)return;
+    if(!window.MFCloud?.getAdminOperationsDashboard)return;
+    // The dashboard and the open session are separate data sources.
+    const rosterRefresh=force?refreshOpenClassSession():Promise.resolve();
+    const paint=data=>{
+      if(document.getElementById('classroomRoot')!==root||today()!==date)return;
+      const workspace=root.querySelector('#classSessionWorkspace');
+      if(!workspace||workspace.querySelector('.session-student-list,.session-head'))return;
+      const template=document.createElement('template');template.innerHTML=dailyPanel(data);
+      const replacement=template.content.querySelector('#classSessionWorkspace');
+      if(replacement)workspace.innerHTML=replacement.innerHTML;
+      root.querySelector('.operations-sync-note')?.remove();hydrateIcons();
+    };
+    if(!force&&classroomData?.date===date&&Date.now()-classroomLoadedAt<60000){paint(classroomData);return;}
+    if(!classroomRequest||classroomRequest.date!==date){
+      const entry={date,promise:null};classroomRequest=entry;
+      entry.promise=Promise.resolve().then(()=>window.MFCloud.getAdminOperationsDashboard({date,view:'classroom'})).then(data=>{
+        if(classroomRequest===entry){classroomData=data;classroomLoadedAt=Date.now();}
+        return data;
+      }).finally(()=>{if(classroomRequest===entry)classroomRequest=null;});
+    }
+    try{paint(await classroomRequest.promise);}
+    catch(error){if(document.getElementById('classroomRoot')===root){
+      const note=root.querySelector('.operations-sync-note');
+      if(note){note.textContent=adminActionErrorMessage(error,'تعذر تحميل حصة اليوم.');}
+      else aToast(adminActionErrorMessage(error,'تعذر تحديث حصة اليوم.'));
+    }}finally{await rosterRefresh;}
+  };
   window.refreshOperations=async function(force=false){const root=document.getElementById('operationsRoot');if(!root)return;if(!force&&operationsData&&Date.now()-operationsLoadedAt<60000){paintOperations(root,operationsData,false);return;}try{operationsData=await window.MFCloud.getAdminOperationsDashboard({date:today()});operationsLoadedAt=Date.now();if(document.getElementById('operationsRoot')===root)paintOperations(root,operationsData,false);}catch(error){if(!operationsData)root.innerHTML=`${empty(adminActionErrorMessage(error,'تعذر تحميل مركز العمل.'))}<button type="button" class="btn primary" onclick="refreshOperations(true)">إعادة المحاولة</button>`;else paintOperations(root,operationsData,false);}};
   function bindOperationsForms(){document.getElementById('classSessionForm')?.addEventListener('submit',async event=>{event.preventDefault();const form=event.currentTarget,button=form.querySelector('button'),values=Object.fromEntries(new FormData(form).entries()),ctx=adminWorkspaceContext();button.disabled=true;try{const session=await window.MFCloud.upsertClassSession({...values,academicYear:ctx.academicYear,term:ctx.term});await openClassSession(session.id);aToast('تم فتح جلسة الحصة');}catch(error){aToast(adminActionErrorMessage(error,'تعذر فتح جلسة الحصة.'));}finally{button.disabled=false;}});}
-  window.openClassSession=async function(id){const box=document.getElementById('classSessionWorkspace');if(!box)return;box.innerHTML=loading('جارٍ تحميل طلاب الحصة…');try{activeSession=await window.MFCloud.getClassSessionWorkspace({sessionId:id});box.innerHTML=`<div class="session-head"><div><b>${esc(activeSession.session.title)}</b><small>${esc(activeSession.session.group)} · ${esc(activeSession.session.date)}</small></div><span class="badge good">${activeSession.students.length} طالب</span></div><div class="session-student-list">${activeSession.students.map(row=>sessionStudentRow(row)).join('')||empty('لا يوجد طلاب نشطون في المجموعة.')}</div>`;hydrateIcons();}catch(error){box.innerHTML=empty(adminActionErrorMessage(error,'تعذر تحميل جلسة الحصة.'));}};
+  let sessionLoadVersion=0,sessionMutationVersion=0,rosterRefreshRequest=null;
+  async function refreshOpenClassSession(){
+    const owner=activeSession,box=document.getElementById('classSessionWorkspace'),version=sessionLoadVersion;
+    if(!owner||!box?.querySelector('.session-student-list'))return;
+    if(rosterRefreshRequest?.owner===owner)return rosterRefreshRequest.promise;
+    const current=()=>activeSession===owner&&version===sessionLoadVersion&&box.isConnected&&!!box.querySelector('.session-student-list');
+    const entry={owner,promise:null};
+    entry.promise=(async()=>{
+      // A write may start while the read is in flight. Retry once after it
+      // settles rather than replacing a newer local result with a stale read.
+      for(let attempt=0;attempt<2;attempt++){
+        const pending=[...sessionWrites.values()].filter(write=>write.sessionId===owner.session.id);
+        if(pending.length)await Promise.allSettled(pending.map(write=>write.promise));
+        if(!current())return;
+        const mutation=sessionMutationVersion;
+        const result=await window.MFCloud.getClassSessionWorkspace({sessionId:owner.session.id});
+        if(!current())return;
+        if(mutation!==sessionMutationVersion)continue;
+        const previous=new Map(owner.students.map(row=>[String(row.studentCode),row]));
+        const cards=new Map([...box.querySelectorAll('[data-session-student]')].map(card=>[card.dataset.sessionStudent,card]));
+        const list=box.querySelector('.session-student-list');
+        owner.session=result.session;
+        owner.students=result.students;
+        for(const row of owner.students){
+          const code=String(row.studentCode),old=previous.get(code);
+          if(!cards.has(code)){list.insertAdjacentHTML('beforeend',sessionStudentRow(row));}
+          else if(JSON.stringify(old)!==JSON.stringify(row))repaintSessionStudent(owner,code);
+          previous.delete(code);
+        }
+        for(const code of previous.keys())cards.get(code)?.remove();
+        const ordered=[...list.querySelectorAll('[data-session-student]')];
+        const focus=document.activeElement,focusCard=focus?.closest?.('[data-session-student]'),focusCode=focusCard?.dataset.sessionStudent,focusIndex=focusCard?[...focusCard.querySelectorAll('button')].indexOf(focus):-1;
+        owner.students.forEach((row,index)=>{
+          const card=ordered.find(item=>item.dataset.sessionStudent===String(row.studentCode));
+          if(card&&list.children[index]!==card)list.insertBefore(card,list.children[index]||null);
+        });
+        if(focusCode&&focusIndex>=0&&!focus.isConnected){
+          [...list.querySelectorAll('[data-session-student]')].find(card=>card.dataset.sessionStudent===focusCode)?.querySelectorAll('button')[focusIndex]?.focus({preventScroll:true});
+        }
+        hydrateIcons();return;
+      }
+    })().catch(error=>{if(current())aToast(adminActionErrorMessage(error,'تعذر تحديث طلاب الحصة.'));})
+      .finally(()=>{if(rosterRefreshRequest===entry)rosterRefreshRequest=null;});
+    rosterRefreshRequest=entry;return entry.promise;
+  }
+  window.openClassSession=async function(id){
+    const box=document.getElementById('classSessionWorkspace');if(!box)return;
+    const version=++sessionLoadVersion;
+    box.innerHTML=loading('جارٍ تحميل طلاب الحصة…');
+    try{
+      // A reopened class must not read ahead of its own pending writes.
+      const pending=[...sessionWrites.values()].filter(write=>write.sessionId===id);
+      if(pending.length)await Promise.allSettled(pending.map(write=>write.promise));
+      if(version!==sessionLoadVersion||!box.isConnected)return;
+      const result=await window.MFCloud.getClassSessionWorkspace({sessionId:id});
+      if(version!==sessionLoadVersion||!box.isConnected)return;
+      activeSession=result;
+      box.innerHTML=`<div class="session-head"><div><b>${esc(activeSession.session.title)}</b><small>${esc(activeSession.session.group)} · ${esc(activeSession.session.date)}</small></div><span class="badge good">${activeSession.students.length} طالب</span></div><div class="session-student-list">${activeSession.students.map(row=>sessionStudentRow(row)).join('')||empty('لا يوجد طلاب نشطون في المجموعة.')}</div>`;hydrateIcons();
+    }catch(error){if(version===sessionLoadVersion&&box.isConnected)box.innerHTML=empty(adminActionErrorMessage(error,'تعذر تحميل جلسة الحصة.'));}
+  };
   function sessionStudentRow(row){const present=['present','حاضر','متأخر'].includes(row.attendance?.status);return `<article class="session-student" data-session-student="${esc(row.studentCode)}"><div><b>${esc(row.studentName)}</b><small>${esc(row.studentCode)} · ${esc(row.grade)}</small></div><div class="session-student-actions"><button type="button" class="small-btn ${present?'good':''}" ${renderActionAttrs("setSessionAttendance",[String((row.studentCode)??''),"present"],true)}>حاضر</button><button type="button" class="small-btn ${row.attendance?.status==='absent'?'danger':''}" ${renderActionAttrs("setSessionAttendance",[String((row.studentCode)??''),"absent"],true)}>غائب</button><button type="button" class="small-btn ${row.recitation?'good':''}" ${renderActionAttrs("setSessionPractical",[String((row.studentCode)??''),!row.recitation],true)}>${row.recitation?'تم العملي':'عملي'}</button></div></article>`;}
-  window.setSessionAttendance=async function(studentCode,status,button){if(!activeSession)return;button.disabled=true;try{await window.MFCloud.upsertAttendance({studentCode,date:activeSession.session.date,status,classSessionId:activeSession.session.id});await openClassSession(activeSession.session.id);}catch(error){aToast(adminActionErrorMessage(error,'تعذر تسجيل الحضور.'));button.disabled=false;}};
-  window.setSessionPractical=async function(studentCode,completed,button){if(!activeSession)return;button.disabled=true;try{await window.MFCloud.recordClassProgress({type:'recitation',studentCode,date:activeSession.session.date,completed,classSessionId:activeSession.session.id});await openClassSession(activeSession.session.id);}catch(error){aToast(adminActionErrorMessage(error,'تعذر تسجيل التطبيق العملي.'));button.disabled=false;}};
+  const sessionActionsPending=new Set(),sessionWrites=new Map();
+  function repaintSessionStudent(owner,studentCode){
+    if(activeSession!==owner)return;
+    const row=owner.students.find(item=>item.studentCode===studentCode);
+    const card=[...document.querySelectorAll('[data-session-student]')].find(el=>el.dataset.sessionStudent===studentCode);
+    if(!row||!card)return;
+    const focusIndex=[...card.querySelectorAll('button')].indexOf(document.activeElement);
+    const template=document.createElement('template');template.innerHTML=sessionStudentRow(row);
+    const next=template.content.firstElementChild;if(!next)return;
+    card.replaceWith(next);
+    if(focusIndex>=0)next.querySelectorAll('button')[focusIndex]?.focus({preventScroll:true});
+  }
+  async function changeSessionStudent(studentCode,button,operation){
+    const owner=activeSession;if(!owner||!button?.isConnected)return;
+    const row=owner.students.find(item=>item.studentCode===studentCode);
+    const key=JSON.stringify([owner.session.id,studentCode]);
+    if(!row||sessionActionsPending.has(key))return;
+    sessionActionsPending.add(key);sessionMutationVersion++;button.setAttribute('aria-busy','true');
+    try{
+      const promise=operation(owner,row);
+      sessionWrites.set(key,{sessionId:owner.session.id,promise});
+      await promise;repaintSessionStudent(owner,studentCode);
+    }
+    catch(error){aToast(adminActionErrorMessage(error,'تعذر حفظ متابعة الحصة.'));}
+    finally{sessionWrites.delete(key);sessionActionsPending.delete(key);button.removeAttribute('aria-busy');}
+  }
+  window.setSessionAttendance=function(studentCode,status,button){
+    return changeSessionStudent(studentCode,button,async(owner,row)=>{
+      const saved=await window.MFCloud.upsertAttendance({studentCode,date:owner.session.date,status,classSessionId:owner.session.id});
+      if(!saved?.id)throw new Error('تعذر تأكيد حفظ الحضور.');
+      row.attendance=saved;
+    });
+  };
+  window.setSessionPractical=function(studentCode,completed,button){
+    return changeSessionStudent(studentCode,button,async(owner,row)=>{
+      const saved=await window.MFCloud.recordClassProgress({type:'recitation',studentCode,date:owner.session.date,completed,classSessionId:owner.session.id});
+      if(!saved)throw new Error('تعذر تأكيد حفظ التطبيق العملي.');
+      row.recitation=completed?saved:null;
+    });
+  };
   function downloadCsv(name,rows){const csv=rows.map(row=>row.map(value=>`"${String(value??'').replace(/"/g,'""')}"`).join(',')).join('\n'),link=document.createElement('a');link.href=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'}));link.download=name;link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000);}
   window.exportOperationsReport=function(type){if(!operationsData)return;if(type==='attendance')downloadCsv(`attendance-${operationsData.date}.csv`,[['الكود','الطالب','الحالة','التاريخ'],...(operationsData.attendance||[]).map(row=>[row.studentCode,row.studentName,row.status,row.date])]);else downloadCsv(`corrections-${operationsData.date}.csv`,[['النوع','الطالب','الكود','العمل'],...(operationsData.corrections?.homework||[]).map(row=>['واجب',row.studentName,row.studentCode,row.homeworkTitle||row.title]),...(operationsData.corrections?.exams||[]).map(row=>['امتحان',row.studentName,row.studentCode,row.examTitle||row.title])]);};
 

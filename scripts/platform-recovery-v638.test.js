@@ -46,8 +46,8 @@ test('legacy exam repair creates a safety backup and leaves structured exams unt
 test('admin recovery loads unordered legacy content and exposes safe remove and restore controls',()=>{
   const ui=read('assets/v638-admin-recovery.js');
   const html=read('teacher-login.html');
-  assert.match(ui,/unorderedCollection\('exams'\)/);
-  assert.match(ui,/unorderedCollection\('assignments'\)/);
+  assert.match(ui,/names=\['exams','assignments'\]\.filter/);
+  assert.match(ui,/names\.map\(name=>unorderedCollection\(name\)\)/);
   assert.match(ui,/حذف من المنصة/);
   assert.match(ui,/استعادة للمنصة/);
   assert.match(ui,/repairLegacyExamFormats/);

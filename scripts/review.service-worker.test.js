@@ -7,8 +7,9 @@ async function runFetch(source,url){
  listeners.fetch({request:{url,method:'GET',mode:'cors'},respondWith:value=>response=value,waitUntil:value=>pending.push(value)});await response;await Promise.all(pending);return requests;
 }
 test('versioned cached assets avoid network; API responses do not enter asset cache',async()=>{
- const source=fs.readFileSync('service-worker.js','utf8'),version=require('../package.json').version;
- assert.equal(await runFetch(source,`https://demo.test/assets/app.js?v=${version}`),0);
+ const source=fs.readFileSync('service-worker.js','utf8').replace('const ASSET_REVISIONS = {};','const ASSET_REVISIONS = {"/assets/app.js":"abc123"};'),version=require('../package.json').version;
+ assert.equal(await runFetch(source,`https://demo.test/assets/app.js?v=${version}&rev=abc123`),0);
+ assert.equal(await runFetch(source,`https://demo.test/assets/app.js?v=${version}&rev=old`),1);
  assert.equal(await runFetch(source,'https://demo.test/assets/app.js'),1);
  assert.equal(await runFetch(source,'https://demo.test/api/student'),0);
 });
@@ -20,6 +21,9 @@ test('CSS hotfix build changes the stylesheet URL and precaches that exact URL w
  try{
   fs.mkdirSync(path.join(root,'scripts'));fs.mkdirSync(path.join(root,'assets'));
   fs.copyFileSync('scripts/build.js',path.join(root,'scripts/build.js'));
+  fs.copyFileSync('scripts/critical-bundles.js',path.join(root,'scripts/critical-bundles.js'));
+  for(const name of ['admin-app-bundle.js','admin-preload.js'])fs.copyFileSync('scripts/'+name,path.join(root,'scripts',name));
+  fs.copyFileSync('scripts/asset-revisions.js',path.join(root,'scripts/asset-revisions.js'));
   fs.copyFileSync('scripts/secret-control.js',path.join(root,'scripts/secret-control.js'));
   fs.copyFileSync('scripts/sync-shared-assets.js',path.join(root,'scripts/sync-shared-assets.js'));
   fs.mkdirSync(path.join(root,'functions/lib'),{recursive:true});
@@ -39,7 +43,7 @@ test('CSS hotfix build changes the stylesheet URL and precaches that exact URL w
   const listeners={},added=[];let installed;
   const worker=fs.readFileSync(path.join(root,'dist/service-worker.js'),'utf8');
   class LocalRequest{constructor(url){this.url=url;}}
-  vm.runInNewContext(worker,{Request:LocalRequest,self:{addEventListener:(name,fn)=>listeners[name]=fn},caches:{open:async()=>({add:async request=>added.push(request.url)})}});
+  vm.runInNewContext(worker,{Request:LocalRequest,self:{addEventListener:(name,fn)=>listeners[name]=fn},caches:{keys:async()=>[],open:async()=>({add:async request=>added.push(request.url)})}});
   listeners.install({waitUntil:value=>installed=value});await installed;
   assert.ok(added.includes('/'+after));assert.ok(!added.includes('/'+before));
   fs.writeFileSync(path.join(root,'assets/.env.local'),'LOCAL_SECRET=synthetic-blocked-value');

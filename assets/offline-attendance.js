@@ -71,16 +71,56 @@
       return {ok:true,synced,...await counts(ownerUid)};
     }finally{syncing=false;}
   }
+  const legacyTimestampError='وقت المسح خارج فترة المزامنة.';
+  function legacyRecoveryTimestamp(row,now=Date.now()){
+    if(!row||row.status!=='failed'||row.finalizedOffline!==true||row.attendanceStatus!=='absent'||row.lastError!==legacyTimestampError||
+       !row.requestId||!row.ownerUid||!row.preparationId||!row.classSessionId||!/^\d{4}-\d{2}-\d{2}$/.test(row.date||'')||
+       row.scannedAt!==row.date+'T12:00:00Z')return null;
+    const queued=Date.parse(row.queuedAt),original=Date.parse(row.scannedAt);
+    if(!Number.isFinite(queued)||!Number.isFinite(original)||queued>now+300000||queued<now-21*86400000||original<=queued+300000)return null;
+    const parts=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Cairo',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date(queued)).map(p=>[p.type,p.value]));
+    return [parts.year,parts.month,parts.day].join('-')===row.date?new Date(queued).toISOString():null;
+  }
+  function validLegacyPreparation(row,prep,roster,ownerUid,now){
+    return !!(ownerUid&&row?.ownerUid===ownerUid&&prep?.ownerUid===ownerUid&&prep.preparationId===row.preparationId&&
+      prep.sessionId===row.classSessionId&&prep.date===row.date&&Number.isFinite(Date.parse(prep.expiresAt))&&Date.parse(prep.expiresAt)>now&&
+      prep.studentCodes?.includes(normalize(row.studentCode))&&roster?.ownerUid===ownerUid&&roster.scheduleId===prep.scheduleId&&
+      normalize(roster.attendanceCode)===normalize(row.attendanceCode)&&row.studentSession===normalize(row.studentCode)+'|'+row.classSessionId);
+  }
+  async function legacyRecoverable(ownerUid){
+    if(!ownerUid)return [];
+    const [queue,preps,roster]=await Promise.all([getQueue(),getPreparations(),getRoster()]),now=Date.now();
+    return queue.filter(row=>legacyRecoveryTimestamp(row,now)&&validLegacyPreparation(row,preps.find(p=>p.sessionId===row.classSessionId),roster.find(r=>r.studentCode===normalize(row.studentCode)),ownerUid,now)).map(row=>row.requestId);
+  }
+  async function recoverLegacyFailed(requestId,ownerUid){
+    if(!ownerUid||!requestId)throw new Error('يلزم حساب صاحب السجل ومعرّف الطلب.');
+    const db=await open(),tx=db.transaction([QUEUE,META,ROSTER],'readwrite'),done=completed(tx),queue=tx.objectStore(QUEUE);
+    const row=await read(queue.get(requestId));
+    const prep=row&&await read(tx.objectStore(META).get(row.classSessionId));
+    const roster=row&&await read(tx.objectStore(ROSTER).get(normalize(row.studentCode)));
+    const now=Date.now(),timestamp=legacyRecoveryTimestamp(row,now);
+    if(!timestamp||!validLegacyPreparation(row,prep,roster,ownerUid,now)){await done;throw new Error('السجل غير مؤهل للاسترجاع؛ يلزم مراجعته يدويًا.');}
+    queue.put({...row,scannedAt:timestamp,status:'pending',nextAttemptAt:0,lastError:'',
+      legacyRecovery:{originalScannedAt:row.scannedAt,originalError:row.lastError,recoveredAt:new Date(now).toISOString()}});
+    await done;return true;
+  }
+  function finalizedAbsenceTimestamp(date,now=new Date()){
+    const parts=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Cairo',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(now).map(part=>[part.type,part.value]));
+    const today=`${parts.year}-${parts.month}-${parts.day}`;
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||date>today)throw new Error('لا يمكن إنهاء حصة بتاريخ مستقبلي.');
+    return date===today?now.toISOString():new Date(`${date}T12:00:00Z`).toISOString();
+  }
   async function finalizeSession(sessionId,ownerUid){
     const preparations=await getPreparations(),prep=preparations.find(row=>row.sessionId===sessionId&&row.ownerUid===ownerUid);
     if(!prep)throw new Error('جهّز الحصة أوفلاين أولًا قبل تسجيل الغياب.');
     if(!Number.isFinite(Date.parse(prep.expiresAt))||Date.parse(prep.expiresAt)<=Date.now())throw new Error('انتهت صلاحية تجهيز الحصة؛ اتصل بالإنترنت وجهّزها مرة أخرى.');
+    const scannedAt=finalizedAbsenceTimestamp(prep.date);
     const [roster,queue]=await Promise.all([getRoster(),getQueue()]),recorded=new Set(queue.filter(row=>row.classSessionId===sessionId&&row.ownerUid===ownerUid).map(row=>normalize(row.studentCode)));
     const missing=roster.filter(row=>row.ownerUid===ownerUid&&row.scheduleId===prep.scheduleId&&prep.studentCodes?.includes(normalize(row.studentCode))&&!recorded.has(normalize(row.studentCode)));
-    for(const student of missing)await enqueue({studentCode:student.studentCode,attendanceCode:student.attendanceCode,preparationId:prep.preparationId,ownerUid,classSessionId:prep.sessionId,date:prep.date,attendanceStatus:'absent',scannedAt:`${prep.date}T12:00:00Z`,finalizedOffline:true});
+    for(const student of missing)await enqueue({studentCode:student.studentCode,attendanceCode:student.attendanceCode,preparationId:prep.preparationId,ownerUid,classSessionId:prep.sessionId,date:prep.date,attendanceStatus:'absent',scannedAt,finalizedOffline:true});
     const db=await open(),tx=db.transaction(META,'readwrite'),done=completed(tx);tx.objectStore(META).put({...prep,finalizedAt:new Date().toISOString(),absentQueued:missing.length});await done;
     return {ok:true,absentQueued:missing.length,alreadyRecorded:prep.studentCodes.length-missing.length,total:prep.studentCodes.length};
   }
   async function clearRoster(){const db=await open(),tx=db.transaction([ROSTER,META],'readwrite'),done=completed(tx);tx.objectStore(ROSTER).clear();tx.objectStore(META).clear();await done;}
-  window.OfflineAttendance={cacheRoster,cachePreparation,getPreparations,getRoster,getQueue,enqueue,counts,sync,applyResults,finalizeSession,clearRoster};
+  window.OfflineAttendance={cacheRoster,cachePreparation,getPreparations,getRoster,getQueue,enqueue,counts,sync,applyResults,finalizeSession,clearRoster,legacyRecoverable,recoverLegacyFailed};
 })();

@@ -4,7 +4,9 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const vm=require('node:vm');
 const crypto=require('node:crypto');
-const {paymentStatus,paymentPeriodStatus,paymentTotals,money,resolveExpectedAmount}=require('../functions/payment-domain');
+const paymentDomain=require('../functions/payment-domain');
+const {paymentStatus,paymentPeriodStatus,paymentTotals,money,resolveExpectedAmount}=paymentDomain;
+const {resolveCoursePrice}=require('../functions/lib/course-pricing');
 const {buildPaymentDashboard}=require('../functions/lib/payment-dashboard');
 const {calculateMonthlyReport}=require('../functions/lib/monthly-report');
 
@@ -19,10 +21,13 @@ function paymentFunctions(){
   }
   function snapshot(ref){const data=documents.get(key(ref.collection,ref.id));return {id:ref.id,exists:!!data,data:()=>structuredClone(data)};}
   let pending=Promise.resolve();
-  const db={collection:collection=>({doc:id=>doc(collection,id),where:(field,operator,value)=>({collection,field,value})}),runTransaction:callback=>{
+  function query(collection,filters=[]){
+    return {collection,filters,where(field,op,value){return query(collection,[...filters,[field,value]]);},limit(){return this;}};
+  }
+  const db={collection:collection=>({...query(collection),doc:id=>doc(collection,id)}),runTransaction:callback=>{
     const task=pending.then(async()=>{
       const writes=[];
-      const tx={get:async ref=>ref.field?{docs:[...documents].filter(([id,value])=>id.startsWith(`${ref.collection}/`)&&value[ref.field]===ref.value).map(([id,value])=>({id:id.slice(ref.collection.length+1),data:()=>structuredClone(value)}))}:snapshot(ref),create:(ref,value)=>writes.push(['create',ref,value]),set:(ref,value)=>writes.push(['set',ref,value])};
+      const tx={get:async ref=>ref.filters?(()=>{const docs=[...documents].filter(([id,value])=>id.startsWith(`${ref.collection}/`)&&ref.filters.every(([k,v])=>value[k]===v)).map(([id,value])=>({id:id.slice(ref.collection.length+1),data:()=>structuredClone(value)}));return {docs,size:docs.length};})():snapshot(ref),create:(ref,value)=>writes.push(['create',ref,value]),set:(ref,value)=>writes.push(['set',ref,value])};
       await callback(tx);
       for(const [type,ref,value] of writes){const id=key(ref.collection,ref.id);if(type==='create'&&documents.has(id))throw Error('duplicate document');documents.set(id,{...(documents.get(id)||{}),...value});}
     });
@@ -35,10 +40,10 @@ function paymentFunctions(){
     text:(value,length)=>String(value??'').slice(0,length||1000),normalizeDigits:value=>String(value??''),normalizeCode:value=>String(value??''),cleanDocId:value=>value,validLegacyOrStrongCode:value=>!!value,
     hash:value=>crypto.createHash('sha256').update(value).digest('hex'),cairoDateKey:()=> '2026-10-04',
     sameAcademicValue:(a,b)=>a===b,canonicalAcademicLabel:value=>value,
-    paymentStatus,paymentPeriodStatus,paymentTotals,money,resolveExpectedAmount,
+    ...paymentDomain,resolveCoursePrice,
     leaderboardPeriod:(year,month)=>({monthKey:`${year.slice(0,4)}-${String(context.PAYMENT_MONTH_NAMES.indexOf(month)+1).padStart(2,'0')}`}),
     buildPaymentDashboard,fetchAllCollectionDocuments:async()=>({docs:[]}),admin:{firestore:{FieldPath:{documentId:()=> 'id'}}},
-    require:path=>{if(path==='./lib/payment-dashboard')return {buildPaymentDashboard};throw Error(path);}};
+    require:path=>{if(path==='./lib/payment-dashboard')return {buildPaymentDashboard};if(path==='./lib/payment-period')return require('../functions/lib/payment-period');throw Error(path);}};
   vm.runInNewContext(`${code}\nthis.paymentPeriodId=paymentPeriodId;`,context);
   documents.set(key('students','ST-123456'),{studentCode:'ST-123456',studentName:'طالب',grade:'برمجة',active:true,academicYear:'2026/2027'});
   documents.set(key('settings','platform'),{coursePrices:{'برمجة':100}});
@@ -155,7 +160,7 @@ test('v7006: configured price pays an empty legacy zero summary once, with concu
  const flow=paymentFunctions();
  const first=await flow.create('initialize','سبتمبر',40);
  const summaryKey='monthly_payments/'+first.periodId;
- flow.documents.set(summaryKey,{...flow.summary(),expectedAmount:0,paidAmount:0,transactionCount:0,activeTransactionCount:0});
+ flow.documents.set(summaryKey,{...flow.summary(),expectedAmount:0,paidAmount:0,remainingAmount:0,status:'unpaid',lastPaymentDate:'',transactionCount:0,activeTransactionCount:0});
  flow.documents.delete('payment_transactions/'+first.id);
  assert.equal(flow.dashboard('سبتمبر').expected,100);
  const [a,b]=await Promise.all([flow.create('legacy-paid'),flow.create('legacy-paid')]);

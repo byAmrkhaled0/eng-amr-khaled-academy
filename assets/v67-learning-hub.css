@@ -838,3 +838,56 @@ body.tm-public-app #ratings .review-display-card{min-height:195px;padding:16px!i
 body.tm-visual-system:not(.tm-portal) .mobile-bottom>a,body.tm-visual-system:not(.tm-portal) .mobile-bottom>.tm-public-more>summary{font-size:11px;gap:3px}
 }
 @media(max-width:350px){body.tm-visual-system:not(.tm-portal) .site-header .navbar{padding:9px 8px;gap:5px}body.tm-visual-system:not(.tm-portal) .site-header .logo{font-size:11px}body.tm-visual-system:not(.tm-portal) .site-header .logo small{display:none}body.tm-visual-system:not(.tm-portal) .site-header .logo>img{width:28px}body.tm-visual-system:not(.tm-portal) .site-header .tm-header-login{min-width:60px;padding:9px 7px}body.tm-public-app #home>.tm-reference-hero .hero-title{font-size:29px}body.tm-visual-system:not(.tm-portal) .tm-reference-tracks .section-head{align-items:flex-start;flex-wrap:wrap}}
+
+/* Techno Minds Assistant — shared robot identity and accessible help surface. */
+.tm-visual-system #studentHelpButton:not(.tm-menu-tool){border:1px solid rgba(91,226,255,.72)!important;border-radius:19px!important;background:linear-gradient(145deg,#071d39 4%,#075c91 65%,#13a9cf)!important;color:#eaffff!important;box-shadow:0 10px 24px rgba(0,29,60,.3),inset 0 1px 0 rgba(255,255,255,.2)!important;overflow:visible;transition:transform .18s ease,box-shadow .18s ease}
+.tm-visual-system #studentHelpButton:not(.tm-menu-tool):hover{transform:translateY(-2px)!important;box-shadow:0 14px 30px rgba(0,29,60,.36),0 0 0 3px rgba(33,207,240,.16)!important}
+.tm-visual-system #studentHelpButton .tm-robot-icon{display:grid;place-items:center;width:46px;height:46px;position:relative}
+.tm-visual-system #studentHelpButton .tm-robot-icon img{display:block;width:44px;height:44px;object-fit:contain;filter:drop-shadow(0 2px 4px rgba(0,20,40,.24))}
+.tm-visual-system #studentHelpPanel{overscroll-behavior:contain;scrollbar-gutter:stable;border-color:rgba(18,169,211,.3);box-shadow:0 24px 70px rgba(1,22,46,.32)}
+.tm-visual-system #studentHelpPanel>header{gap:12px;background:linear-gradient(112deg,#071a34 0%,#0a3d68 62%,#087cad 100%);border-bottom:2px solid #20c9e9}
+.tm-visual-system .tm-assistant-heading{display:grid;grid-template-columns:48px minmax(0,1fr);align-items:center;gap:11px;min-width:0}
+.tm-visual-system .tm-assistant-heading>span:last-child{display:grid;gap:4px;min-width:0}
+.tm-visual-system .tm-assistant-heading b{font-size:.95rem;letter-spacing:.01em}
+.tm-visual-system .tm-assistant-heading small{font-size:.72rem;line-height:1.55;color:#d9f5ff;opacity:1}
+.tm-visual-system .tm-assistant-avatar{display:grid;place-items:center;width:46px;height:46px;flex:0 0 46px;border:1px solid rgba(107,239,255,.55);border-radius:15px;background:linear-gradient(145deg,rgba(37,205,240,.23),rgba(2,27,52,.35));overflow:hidden}
+.tm-visual-system .tm-assistant-avatar img{display:block;width:43px;height:43px;object-fit:contain}
+.tm-visual-system .tm-assistant-welcome{display:grid;grid-template-columns:44px minmax(0,1fr);align-items:center;gap:10px}
+.tm-visual-system .tm-assistant-welcome .tm-assistant-avatar{width:42px;height:42px;flex-basis:42px;border-color:rgba(16,157,203,.34);background:linear-gradient(145deg,#e9fbff,#d8f1fa)}
+.tm-visual-system .tm-assistant-welcome .tm-assistant-avatar img{width:40px;height:40px}
+.tm-visual-system .tm-assistant-welcome p{margin:0;color:var(--text);font-size:.87rem;line-height:1.8;font-weight:750}
+.tm-visual-system #studentHelpSearch input:focus-visible,.tm-visual-system #studentHelpSearch button:focus-visible,.tm-visual-system .student-help-questions button:focus-visible,.tm-visual-system #studentHelpClose:focus-visible{outline:3px solid #27c9ef;outline-offset:2px}
+@media(max-width:700px){.tm-visual-system #studentHelpButton:not(.tm-menu-tool){width:52px!important;min-width:52px!important;height:52px!important;min-height:52px!important;padding:3px!important;border-radius:17px!important}.tm-visual-system #studentHelpButton:not(.tm-menu-tool) .tm-robot-icon{width:43px;height:43px}.tm-visual-system #studentHelpButton:not(.tm-menu-tool) .tm-robot-icon img{width:42px;height:42px}.tm-visual-system #studentHelpPanel{max-width:calc(100vw - 20px)!important;max-height:calc(100dvh - 150px)!important}.tm-visual-system .tm-assistant-heading{grid-template-columns:42px minmax(0,1fr);gap:8px}.tm-visual-system .tm-assistant-avatar{width:40px;height:40px;flex-basis:40px}.tm-visual-system .tm-assistant-avatar img{width:38px;height:38px}.tm-visual-system .tm-assistant-heading b{font-size:.84rem}.tm-visual-system .tm-assistant-heading small{font-size:.68rem}}
+@media(prefers-reduced-motion:reduce){.tm-visual-system #studentHelpButton{transition:none!important}.tm-visual-system #studentHelpButton .tm-robot-pulse{animation:none!important}}
+
+
+
+/* Assistant question answers stay next to the selected question. */
+.tm-visual-system #studentHelpPanel #studentHelpClose {
+  display:grid;place-items:center;flex:0 0 40px;width:40px;height:40px;
+  padding:0;border:1px solid #ffffff65;border-radius:12px;
+  background:#ffffff18;color:#fff;cursor:pointer;
+}
+.tm-visual-system #studentHelpClose svg {width:21px;height:21px}
+.tm-visual-system #studentHelpClose:hover {background:#ffffff30}
+.tm-visual-system #studentHelpPanel .student-help-questions button[aria-expanded="true"] {
+  border-color:#168bb8;background:var(--portal-info-bg,#e5f3ff);color:var(--portal-info,#085e87);
+}
+.tm-visual-system #studentHelpPanel .student-help-inline {
+  padding:0 4px 6px;
+}
+.tm-visual-system #studentHelpPanel .student-help-inline .student-help-answer {
+  border:1px solid var(--border);border-inline-start:3px solid #0b8eb8;
+  border-radius:12px;background:var(--surface-2);color:var(--text);
+}
+.tm-visual-system #studentHelpPanel .student-help-inline .student-help-answer p {
+  color:var(--muted);font-weight:600;
+}
+.homework-question-map{display:flex;flex-wrap:wrap;gap:6px;margin-block:10px;direction:rtl}
+.homework-question-map button{min-width:38px;min-height:38px;border:1px solid var(--border,#cbd8e8);border-radius:9px;background:var(--card,#fff);color:var(--text,#182b49);font:inherit;cursor:pointer}
+.homework-question-map button[data-answered="true"]{border-color:#16856e;box-shadow:inset 0 -3px #16856e}
+.homework-question-map button[aria-current="step"]{outline:2px solid #0086a8;outline-offset:1px;font-weight:700}
+.homework-question-map button:focus-visible{outline:2px solid #0086a8;outline-offset:2px}
+.admin-exam-grid .admin-exam-card[hidden]{display:none!important}
+/* Override the desktop admin card grid when a filter hides a card. */
+#adminRoot.phase53-admin .admin-exam-card[hidden]{display:none!important}

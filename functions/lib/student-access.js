@@ -21,7 +21,12 @@ function studentIsApproved(data = {}) {
   return data.active !== false && !studentApprovalPending(data) && !studentApprovalRejected(data);
 }
 
+function studentIsEnrolled(data = {}) {
+  return studentIsApproved(data);
+}
+
 module.exports = {
+  studentIsEnrolled,
   approvalStatus,
   studentApprovalPending,
   studentApprovalRejected,

@@ -27,7 +27,7 @@
     const query=(document.getElementById('curriculumSearch')?.value||'').trim().toLowerCase();
     const filtered=rows.filter(item=>!query||String(item.title||'').toLowerCase().includes(query));
     const box=document.getElementById('curriculumAdminList');if(!box)return;
-    const record=item=>`<article class="curriculum-admin-row"><div><small>${safe(item.grade||'')} · ${safe(item.term||'')} · رقم ${Number(item.lectureNumber||item.order||0)}</small><h3>${safe(item.title)}</h3><p>${safe(item.description||'')}</p></div><span class="badge ${item.status==='published'?'good':item.status==='hidden'?'danger':'warn'}">${item.status==='published'?'منشور':item.status==='hidden'?'مخفي':'مسودة'}</span><div class="mobile-actions"><button class="small-btn" type="button" data-edit-content="${safe(item.id)}">تعديل</button><button class="small-btn" type="button" data-copy-content="${safe(item.id)}">نسخ</button><button class="small-btn danger" type="button" data-delete-content="${safe(item.id)}">حذف</button></div></article>`;
+    const record=item=>`<article class="curriculum-admin-row"><div><small>${safe(item.grade||'')} · ${safe(item.term||'')} · رقم ${Number(item.lectureNumber||item.order||0)}</small><h3>${safe(item.title)}</h3><p>${safe(item.description||'')}</p></div><span class="badge ${item.status==='published'?'good':item.status==='hidden'?'danger':'warn'}">${item.status==='published'?'منشور':item.status==='hidden'?'مخفي':'مسودة'}</span><div class="mobile-actions">${active==='lectures'?`<button class="small-btn" type="button" data-summary-manage data-summary-collection="lectures" data-summary-id="${safe(item.id)}">صورة الملخص</button>`:''}<button class="small-btn" type="button" data-edit-content="${safe(item.id)}">تعديل</button><button class="small-btn" type="button" data-copy-content="${safe(item.id)}">نسخ</button><button class="small-btn danger" type="button" data-delete-content="${safe(item.id)}">حذف</button></div></article>`;
     const groups=new Map();
     for(const item of filtered){
       const labels=[item.grade||'بدون صف محدد',item.term||'بدون ترم محدد',item.unitTitle||item.unitId||'غير مرتبط بوحدة'];
@@ -146,71 +146,132 @@
     document.querySelector('[data-new-content]').onclick=()=>modal();document.querySelector('[data-apply-filter]').onclick=()=>load();document.getElementById('curriculumSearch').oninput=list;document.querySelector('[data-load-more]').onclick=()=>load(true);document.getElementById('curriculumBulkFiles').onchange=event=>previewFiles(event.target.files);document.querySelector('[data-migration-dry]').onclick=()=>migration(false);document.querySelector('[data-migration-apply]').onclick=()=>migration(true);load();
   };
 
-  let questionBankRows=[], questionBankCursor=null, questionBankRequest=0, questionBankLecture='';
+  let questionBankRows=[],questionBankCursor=null,questionBankRequest=0,questionBankLecture='',bankScanned=0,bankTimer,bankFilterPending=false,bankEmbedded=false;
+  const bankFilters={query:'',year:'',grade:'',term:'',group:'',unit:'',type:'',questionType:'',status:'all'};
   const theoryLessons=()=> (typeof adminData!=='undefined'?adminData.materials||[]:[]).filter(row=>row.archived!==true&&['theory','class-link','theory-lecture'].some(kind=>[row.lectureCategory,row.materialType,row.resourceType].includes(kind)));
   function bankLessonOptions(selected='',includeGeneral=true){
-    const lessons=theoryLessons();
-    return `${includeGeneral?'<option value="">بنك عام — بدون درس محدد</option>':'<option value="">اختر الدرس</option>'}${lessons.map(row=>`<option value="${safe(row.id)}" ${String(row.id)===String(selected)?'selected':''}>${safe(row.title||row.lecture||row.id)} · ${safe(row.grade||'')} ${row.group?'· '+safe(row.group):''}</option>`).join('')}`;
+    return `${includeGeneral?'<option value="">بنك عام — بدون درس محدد</option>':'<option value="">اختر الدرس</option>'}${theoryLessons().map(row=>`<option value="${safe(row.id)}" ${String(row.id)===String(selected)?'selected':''}>${safe(row.title||row.lecture||row.id)} · ${safe(row.grade||'')}</option>`).join('')}`;
   }
   function questionBankCard(item){
     const published=item.active!==false&&item.published===true&&item.status==='published';
-    return `<article class="card question-bank-admin-card"><div><span class="badge ${published?'good':'warn'}">${published?'منشور للطلاب':'غير منشور'}</span><h3>${safe(item.title||'بنك أسئلة')}</h3><p>${safe(item.description||'')}</p><small>${safe(item.lectureTitle||'بنك عام')} · ${safe(item.grade||'')} · ${safe(item.group||'كل المجموعات')}</small>${item.filePath?`<p>PDF: ${safe(item.fileName||'مرفق')}</p>`:''}</div><div class="mobile-actions"><button class="small-btn" type="button" data-edit-question-bank="${safe(item.id)}">تعديل</button><button class="small-btn danger" type="button" data-archive-question-bank="${safe(item.id)}">أرشفة</button></div></article>`;
+    const status=item.archived?'مؤرشف':published?'منشور للطلاب':item.status==='hidden'?'مخفي':'مسودة';
+    return `<article class="card question-bank-admin-card"><div><span class="badge ${published&&!item.archived?'good':'warn'}">${status}</span><h3>${safe(item.title||'بنك أسئلة')}</h3><p>${safe(item.description||'')}</p><small>${[item.academicYear,item.term,item.grade,item.group,item.unitTitle||item.unitId,item.lectureTitle||'بنك عام'].filter(Boolean).map(safe).join(' · ')}</small><p>${item.filePath?'PDF · ':''}${item.content?'أسئلة مكتوبة':''}</p></div><div class="mobile-actions"><button class="small-btn" type="button" data-edit-question-bank="${safe(item.id)}">تعديل</button>${item.archived?'':`<button class="small-btn danger" type="button" data-archive-question-bank="${safe(item.id)}">أرشفة</button>`}</div></article>`;
   }
   function paintQuestionBanks(){
     const box=document.getElementById('questionBanksAdminList');if(!box)return;
-    box.innerHTML=questionBankRows.length?questionBankRows.map(questionBankCard).join(''):'<div class="empty-state"><h3>لا توجد بنوك أسئلة في هذه الصفحة</h3><p>أضف PDF للدرس، أو حمّل الصفحة التالية إن توفرت.</p></div>';
+    const norm=value=>String(value||'').normalize('NFKC').toLowerCase().replace(/[\u064B-\u065F\u0670]/g,'').replace(/[أإآ]/g,'ا').replace(/\s+/g,' ').trim();
+    const visible=questionBankRows.filter(row=>
+      norm([row.title,row.description,row.lectureTitle,row.grade,row.group,row.unitTitle,row.unitId,row.content,row.fileName,row.questionType,row.type].join(' ')).includes(norm(bankFilters.query).trim())&&
+      norm([row.unitTitle,row.unitId,row.unit].join(' ')).includes(norm(bankFilters.unit).trim())&&
+      (!bankFilters.questionType||norm(row.questionType||row.type)===norm(bankFilters.questionType)));
+    const count=document.getElementById('questionBankBrowseCount');
+    if(count)count.textContent=`${visible.length} نتيجة من ${bankScanned} سجل تمت مراجعتها. حمّل المزيد لاستكمال البحث.`;
+    box.innerHTML=visible.length?visible.map(questionBankCard).join(''):'<div class="empty-state"><h3>لا توجد نتائج في الصفحات التي تمت مراجعتها</h3><p>غيّر الفلاتر أو حمّل المزيد إن توفر.</p></div>';
     box.querySelectorAll('[data-edit-question-bank]').forEach(button=>button.onclick=()=>openQuestionBankEditor(questionBankRows.find(item=>String(item.id)===button.dataset.editQuestionBank)||{}));
-    box.querySelectorAll('[data-archive-question-bank]').forEach(button=>button.onclick=async()=>{const item=questionBankRows.find(row=>String(row.id)===button.dataset.archiveQuestionBank);if(!item||!confirm(`أرشفة «${item.title}» وإخفاؤه عن الطلاب؟`))return;button.disabled=true;try{await window.MFCloud.deleteCurriculumEntity('question_banks',item.id);aToast('تمت أرشفة بنك الأسئلة');await loadQuestionBanks();}catch(error){aToast(error?.message||'تعذرت الأرشفة');}finally{button.disabled=false;}});
+    box.querySelectorAll('.question-bank-admin-card').forEach((card,index)=>{
+      const item=visible[index],actions=card.querySelector('.mobile-actions');if(!String(item?.content||'').trim())return;
+      for(const [kind,label] of [['homework','استيراد إلى واجب'],['exam','استيراد إلى امتحان']]){
+        const button=document.createElement('button');button.type='button';button.className='small-btn';button.textContent=label;
+        button.onclick=()=>window.goAdminSection(kind==='exam'?'exams':'assignments',()=>window.openBankTextForAssessment?window.openBankTextForAssessment(item.content,kind):aToast('تعذر تحميل محرر الأسئلة.'));actions.append(button);
+      }
+    });
+    box.querySelectorAll('[data-archive-question-bank]').forEach(button=>button.onclick=async()=>{
+      const item=questionBankRows.find(row=>String(row.id)===button.dataset.archiveQuestionBank);
+      if(!item||!confirm('أرشفة «'+item.title+'» وإخفاؤه عن الطلاب؟'))return;
+      button.disabled=true;try{await window.MFCloud.deleteCurriculumEntity('question_banks',item.id);aToast('تمت الأرشفة');await loadQuestionBanks();}
+      catch(error){aToast(error?.message||'تعذرت الأرشفة');}finally{button.disabled=false;}
+    });
   }
   async function loadQuestionBanks(append=false){
     const box=document.getElementById('questionBanksAdminList'),more=document.getElementById('questionBanksLoadMore');if(!box)return;
-    const request=++questionBankRequest,lectureId=questionBankLecture;
-    if(more)more.disabled=true;
-    if(!append){questionBankRows=[];questionBankCursor=null;box.innerHTML='<div class="portal-loading" role="status">جارٍ تحميل بنك الأسئلة…</div>';}
+    if(bankEmbedded&&!questionBankLecture)return;
+    const request=++questionBankRequest,lectureId=questionBankLecture,filters={...bankFilters};
+    if(more){more.disabled=true;if(!append)more.hidden=true;}
+    if(!append){questionBankRows=[];questionBankCursor=null;bankScanned=0;box.innerHTML='<div class="portal-loading" role="status">جارٍ تحميل بنك الأسئلة…</div>';}
     try{
-      const result=await window.MFCloud.listCurriculumAdmin({collection:'question_banks',pageSize:30,direction:'desc',lectureId,cursor:append?questionBankCursor:null});
+      const result=await window.MFCloud.listCurriculumAdmin({collection:'question_banks',pageSize:30,direction:'desc',lectureId,grade:filters.grade,term:filters.term,bankFilters:filters,cursor:append?questionBankCursor:null});
       if(request!==questionBankRequest||!box.isConnected)return;
-      questionBankRows=[...questionBankRows,...(result.rows||[]).filter(item=>item.archived!==true)];questionBankCursor=result.nextCursor;
+      questionBankRows=[...questionBankRows,...(result.rows||[])];bankScanned+=Number(result.scannedCount??result.rows?.length??0);questionBankCursor=result.nextCursor;
       paintQuestionBanks();if(more)more.hidden=!result.hasMore;
-    }catch(error){if(request===questionBankRequest&&box.isConnected){box.innerHTML=`<div class="empty-state"><h3>تعذر تحميل بنك الأسئلة</h3><p>${safe(error?.message||'حاول مرة أخرى.')}</p><button class="btn ghost" type="button" data-bank-retry>إعادة المحاولة</button></div>`;box.querySelector('[data-bank-retry]').onclick=()=>loadQuestionBanks(append);}}
-    finally{if(request===questionBankRequest&&more)more.disabled=false;}
+    }catch(error){
+      if(request===questionBankRequest&&box.isConnected){
+        const retry=document.createElement('button');retry.type='button';retry.className='btn ghost';retry.textContent='إعادة المحاولة';retry.onclick=()=>loadQuestionBanks(append);
+        const notice=document.createElement('p');notice.setAttribute('role','alert');notice.textContent='تعذر تحميل الصفحة. حاول مرة أخرى.';
+        if(!append)box.replaceChildren();box.append(notice,retry);
+      }
+    }finally{if(request===questionBankRequest&&more)more.disabled=false;}
   }
   function bankWorkspace(embedded){
-    return `<section class="${embedded?'card theory-question-banks':''}" id="theoryQuestionBanks"><div class="section-head"><div><h2 class="section-title">بنك الأسئلة</h2><p class="section-desc">ملفات PDF وأسئلة لكل درس. يرث البنك مسار ومجموعة الدرس المرتبط به.</p></div></div><div class="question-bank-toolbar"><label><span>الدرس النظري</span><select id="questionBankLessonFilter">${bankLessonOptions('',!embedded)}</select></label><button class="btn primary" type="button" id="addQuestionBankButton">+ إضافة بنك أسئلة</button></div><div class="question-bank-admin-list" id="questionBanksAdminList"></div><button class="btn ghost question-bank-pagination" id="questionBanksLoadMore" type="button" hidden>تحميل المزيد</button></section>`;
+    return `<section class="${embedded?'card theory-question-banks':''} question-bank-workspace" id="theoryQuestionBanks"><div class="section-head"><div><h2 class="section-title">بنك الأسئلة</h2><p class="section-desc">نظّم البنوك العامة والمرتبطة بالدروس، وابحث في صفحات محدودة من النتائج.</p></div><button class="btn primary" type="button" id="addQuestionBankButton">+ إضافة بنك أسئلة</button></div><div class="question-bank-toolbar"><label><span>الدرس النظري</span><select id="questionBankLessonFilter">${bankLessonOptions('',!embedded)}</select></label><label><span>بحث في البنك</span><input type="search" data-bank-filter="query" placeholder="العنوان أو محتوى الأسئلة"></label><label><span>الصف</span><select data-bank-filter="grade"><option value="">كل الصفوف</option>${GRADES.map(g=>`<option>${safe(g)}</option>`).join('')}</select></label><label><span>الترم</span><select data-bank-filter="term"><option value="">كل الترمات</option><option>الترم الأول</option><option>الترم الثاني</option></select></label><label><span>العام الدراسي</span><input data-bank-filter="year" placeholder="العام"></label><label><span>المجموعة</span><input data-bank-filter="group" placeholder="اسم المجموعة"></label><label><span>الوحدة</span><input data-bank-filter="unit" data-bank-category="unit" placeholder="اسم أو كود الوحدة"></label><label><span>المحتوى</span><select data-bank-filter="type"><option value="">كل الأنواع</option><option value="written">مكتوب</option><option value="pdf">PDF</option></select></label><label><span>نوع السؤال</span><select data-bank-filter="questionType"><option value="">كل أنواع الأسئلة</option>${[['mcq','اختيار من متعدد'],['true_false','صح أو خطأ'],['complete','أكمل'],['concept','مفهوم'],['trace_code','تتبع الكود'],['debug','تصحيح الكود'],['order_code','ترتيب الكود'],['program','برمجة'],['essay','مقالي']].map(([value,label])=>`<option value="${value}">${label}</option>`).join('')}</select></label><label><span>الحالة</span><select data-bank-filter="status"><option value="all">كل الحالات الحالية</option><option value="published">منشور</option><option value="draft">مسودة</option><option value="hidden">مخفي</option><option value="archived">مؤرشف</option></select></label></div><p id="questionBankBrowseCount" role="status"></p><div class="question-bank-admin-list" id="questionBanksAdminList"></div><button class="btn ghost question-bank-pagination" id="questionBanksLoadMore" type="button" hidden>تحميل المزيد</button></section>`;
   }
   function bindBankWorkspace(embedded){
-    questionBankLecture='';questionBankRequest++;
+    bankEmbedded=embedded;questionBankLecture='';questionBankRequest++;clearTimeout(bankTimer);bankFilterPending=false;
     const select=document.getElementById('questionBankLessonFilter'),add=document.getElementById('addQuestionBankButton');
-    const change=()=>{questionBankLecture=select.value;add.disabled=embedded&&!select.value;if(embedded&&!select.value){questionBankRequest++;document.getElementById('questionBanksLoadMore').hidden=true;document.getElementById('questionBanksAdminList').innerHTML='<p class="section-desc">اختر الدرس لعرض ملفات بنك الأسئلة أو رفع PDF جديد له.</p>';return;}loadQuestionBanks();};
-    select.onchange=change;add.onclick=()=>openQuestionBankEditor({lectureId:questionBankLecture,lectureSource:questionBankLecture?'materials':''});document.getElementById('questionBanksLoadMore').onclick=()=>loadQuestionBanks(true);change();
+    document.querySelectorAll('[data-bank-filter]').forEach(input=>{
+      const key=input.dataset.bankFilter;input.value=bankFilters[key]||'';
+      const onFilter=()=>{
+        bankFilters[key]=input.value;questionBankRequest++;clearTimeout(bankTimer);bankFilterPending=false;
+        if(embedded&&!select.value)return;
+        paintQuestionBanks();
+        bankFilterPending=true;
+        bankTimer=setTimeout(()=>{bankFilterPending=false;loadQuestionBanks();},input.tagName==='SELECT'?0:350);
+      };
+      input.addEventListener(input.tagName==='SELECT'?'change':'input',onFilter);
+      if(input.tagName!=='SELECT')input.addEventListener('change',onFilter);
+    });
+    const change=()=>{questionBankLecture=select.value;add.disabled=embedded&&!select.value;clearTimeout(bankTimer);bankFilterPending=false;
+      if(embedded&&!select.value){questionBankRequest++;questionBankRows=[];questionBankCursor=null;bankScanned=0;document.getElementById('questionBankBrowseCount').textContent='';document.getElementById('questionBanksLoadMore').hidden=true;document.getElementById('questionBanksAdminList').innerHTML='<p>اختر الدرس لعرض بنوكه.</p>';return;}loadQuestionBanks();};
+    select.onchange=change;add.onclick=()=>openQuestionBankEditor({lectureId:questionBankLecture,lectureSource:questionBankLecture?'materials':''});
+    document.getElementById('questionBanksLoadMore').onclick=()=>{if(bankFilterPending){clearTimeout(bankTimer);bankFilterPending=false;loadQuestionBanks();}else loadQuestionBanks(true);};change();
   }
   window.mountTheoryQuestionBanks=function(){const target=document.getElementById('theoryBanksMount');if(!target)return;target.innerHTML=bankWorkspace(true);bindBankWorkspace(true);};
-  window.showTheoryQuestionBanks=function(id){const select=document.getElementById('questionBankLessonFilter');if(!select)return;select.value=id;select.onchange();document.getElementById('theoryQuestionBanks').scrollIntoView({block:'start',behavior:window.matchMedia?.('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});select.focus({preventScroll:true});};
+  window.showTheoryQuestionBanks=function(id){const select=document.getElementById('questionBankLessonFilter');if(!select)return;select.value=id;select.onchange();document.getElementById('theoryQuestionBanks').scrollIntoView({block:'start'});select.focus({preventScroll:true});};
+
 
   function openQuestionBankEditor(item={}){
     if(document.getElementById('questionBankEditorModal'))return;
     const returnFocus=document.activeElement,ctx=window.adminWorkspaceContext?.()||{academicYear:'',term:'الترم الأول'},id=item.id||crypto.randomUUID();
     const linked=theoryLessons().find(row=>String(row.id)===String(item.lectureId)&&item.lectureSource==='materials');
     const oldLink=item.lectureId&&!linked?`<option value="${safe(item.lectureId)}" selected>${safe(item.lectureTitle||'الدرس المرتبط الحالي')}</option>`:'';
-    document.body.insertAdjacentHTML('beforeend',`<div class="curriculum-modal" id="questionBankEditorModal" role="dialog" aria-modal="true" aria-labelledby="questionBankEditorTitle"><form class="card curriculum-editor question-bank-editor" id="questionBankEditorForm" data-allow-rapid-submit="true"><button class="curriculum-modal-close" type="button" aria-label="إغلاق">×</button><h2 id="questionBankEditorTitle">${item.id?'تعديل بنك الأسئلة':'إضافة بنك أسئلة'}</h2><label class="field"><span>الدرس النظري المرتبط</span><select name="lectureId">${bankLessonOptions(item.lectureId)}${oldLink}</select></label><div class="grid three"><label class="field"><span>المسار</span><select name="grade" required>${gradeOptions}</select></label><label class="field"><span>الترم</span><select name="term">${termOptions}</select></label><label class="field"><span>المجموعة</span><select name="group">${groupOptions(item.grade,item.group)}</select></label></div><label class="field"><span>عنوان بنك الأسئلة</span><input name="title" maxlength="220" required placeholder="مثال: أسئلة درس الشروط"></label><label class="field"><span>وصف مختصر</span><textarea name="description" rows="2" maxlength="4000"></textarea></label><label class="field"><span>أسئلة مكتوبة (اختياري مع PDF)</span><textarea name="content" rows="5" maxlength="50000"></textarea></label><label class="field question-bank-pdf-field"><span>ملف PDF — حتى 15MB</span><input name="file" type="file" accept="application/pdf,.pdf">${item.filePath?`<small>الملف الحالي: ${safe(item.fileName||'PDF')} — اترك الحقل فارغًا للاحتفاظ به.</small>`:''}</label><div class="grid two"><label class="field"><span>الظهور</span><select name="status"><option value="published">منشور للطلاب</option><option value="draft">مسودة</option><option value="hidden">مخفي</option></select></label><label class="check"><input name="allowDownload" type="checkbox"> إتاحة التنزيل للطالب</label></div><div class="question-bank-upload-state" role="status" aria-live="polite"><span data-bank-state></span><progress max="100" value="0" hidden aria-label="تقدم رفع PDF"></progress></div><div class="mobile-actions"><button class="btn primary" type="submit">حفظ بنك الأسئلة</button><button class="btn ghost" type="button" data-close-question-bank>إلغاء</button></div></form></div>`);
+    document.body.insertAdjacentHTML('beforeend',`<div class="curriculum-modal" id="questionBankEditorModal" role="dialog" aria-modal="true" aria-labelledby="questionBankEditorTitle"><form class="card curriculum-editor question-bank-editor" id="questionBankEditorForm" data-allow-rapid-submit="true"><button class="curriculum-modal-close" type="button" aria-label="إغلاق">×</button><h2 id="questionBankEditorTitle">${item.id?'تعديل بنك الأسئلة':'إضافة بنك أسئلة'}</h2><label class="field"><span>الدرس النظري المرتبط</span><select name="lectureId">${bankLessonOptions(item.lectureId)}${oldLink}</select></label><div class="grid three"><label class="field"><span>المسار</span><select name="grade" required>${gradeOptions}</select></label><label class="field"><span>الترم</span><select name="term">${termOptions}</select></label><label class="field"><span>المجموعة</span><select name="group">${groupOptions(item.grade,item.group)}</select></label></div><div class="grid two"><label class="field"><span>العام الدراسي</span><input name="academicYear" maxlength="30"></label><label class="field"><span>كود الوحدة</span><input name="unitId" maxlength="120"></label></div><label class="field"><span>عنوان بنك الأسئلة</span><input name="title" maxlength="220" required placeholder="مثال: أسئلة درس الشروط"></label><label class="field"><span>وصف مختصر</span><textarea name="description" rows="2" maxlength="4000"></textarea></label><label class="field"><span>أسئلة مكتوبة (اختياري مع PDF)</span><textarea name="content" rows="5" maxlength="50000"></textarea></label><label class="field question-bank-pdf-field"><span>ملف PDF — حتى 15MB</span><input name="file" type="file" accept="application/pdf,.pdf">${item.filePath?`<small>الملف الحالي: ${safe(item.fileName||'PDF')} — اترك الحقل فارغًا للاحتفاظ به.</small>`:''}</label><div class="grid two"><label class="field"><span>الظهور</span><select name="status"><option value="published">منشور للطلاب</option><option value="draft">مسودة</option><option value="hidden">مخفي</option></select></label><label class="check"><input name="allowDownload" type="checkbox"> إتاحة التنزيل للطالب</label></div><details class="question-bank-preview"><summary>معاينة الطالب</summary><h3 data-bank-preview-title></h3><div class="written-box" dir="auto" data-bank-preview-content></div><p data-bank-preview-file></p></details><div class="question-bank-upload-state" role="status" aria-live="polite"><span data-bank-state></span><progress max="100" value="0" hidden aria-label="تقدم رفع PDF"></progress></div><div class="mobile-actions"><button class="btn primary" type="submit">حفظ بنك الأسئلة</button><button class="btn ghost" type="button" data-close-question-bank>إلغاء</button></div></form></div>`);
     const modal=document.getElementById('questionBankEditorModal'),form=document.getElementById('questionBankEditorForm'),state=form.querySelector('[data-bank-state]'),progress=form.querySelector('progress');
-    let busy=false,uploaded=null,selectedFile=null;
-    ['grade','term','group','title','description','content','status'].forEach(name=>{if(item[name]!==undefined)form.elements[name].value=item[name]||'';});
+    let busy=false,uploaded=null,selectedFile=null,previewTimer;
+    ['grade','term','group','academicYear','unitId','title','description','content','status'].forEach(name=>{if(item[name]!==undefined)form.elements[name].value=item[name]||'';});
     if(!form.elements.term.value)form.elements.term.value=item.term||ctx.term;
+    if(!form.elements.academicYear.value)form.elements.academicYear.value=ctx.academicYear||'';
     form.elements.allowDownload.checked=item.allowDownload===true;
-    const updateTarget=()=>{const lesson=theoryLessons().find(row=>String(row.id)===form.elements.lectureId.value);if(lesson){form.elements.grade.value=lesson.grade;form.elements.term.value=lesson.term||ctx.term;form.elements.group.innerHTML=groupOptions(lesson.grade,lesson.group);form.elements.group.value=lesson.group||'';}['grade','term','group'].forEach(name=>form.elements[name].disabled=Boolean(form.elements.lectureId.value));};
+    if(item.archived===true){
+      form.elements.status.disabled=true;form.querySelector('[type="submit"]').disabled=true;
+      state.textContent='هذا البنك مؤرشف. لا يمكن نشره أو حفظ تعديلات عليه.';
+    }
+    const updateTarget=()=>{const lesson=theoryLessons().find(row=>String(row.id)===form.elements.lectureId.value);if(lesson){form.elements.grade.value=lesson.grade;form.elements.term.value=lesson.term||ctx.term;form.elements.academicYear.value=lesson.academicYear||ctx.academicYear||'';form.elements.unitId.value=lesson.unitId||'';form.elements.group.innerHTML=groupOptions(lesson.grade,lesson.group);form.elements.group.value=lesson.group||'';}['grade','term','group','academicYear','unitId'].forEach(name=>form.elements[name].disabled=Boolean(form.elements.lectureId.value));};
     form.elements.lectureId.onchange=updateTarget;form.elements.grade.onchange=()=>{form.elements.group.innerHTML=groupOptions(form.elements.grade.value);};updateTarget();
-    const close=()=>{if(busy){state.textContent='انتظر تأكيد الحفظ قبل الإغلاق.';return;}modal.remove();document.documentElement.classList.remove('question-bank-dialog-open');if(returnFocus?.isConnected)returnFocus.focus({preventScroll:true});};
+    const guard=window.TMAssessmentEditorGuard;
+    const cleanup=()=>{clearTimeout(previewTimer);modal.remove();document.documentElement.classList.remove('question-bank-dialog-open');if(returnFocus?.isConnected)returnFocus.focus({preventScroll:true});};
+    form.addEventListener('tm-editor-end',cleanup,{once:true});
+    const close=()=>{if(busy){state.textContent='انتظر تأكيد الحفظ قبل الإغلاق.';return;}if(guard){if(!guard.request())return;}else if(!window.confirm('إغلاق المحرر؟'))return;cleanup();};
     modal.querySelector('.curriculum-modal-close').onclick=close;form.querySelector('[data-close-question-bank]').onclick=close;
     modal.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();close();}if(event.key==='Tab'){const controls=[...form.querySelectorAll('button,input,select,textarea,a[href]')].filter(el=>!el.disabled&&!el.hidden),first=controls[0],last=controls.at(-1);if(event.shiftKey&&document.activeElement===first){event.preventDefault();last.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}}});
-    document.documentElement.classList.add('question-bank-dialog-open');form.elements.title.focus();
+    const preview=form.querySelector('.question-bank-preview'),previewBody=preview.querySelector('[data-bank-preview-content]');
+    const updatePreview=()=>{
+      if(!preview.open)return;
+      preview.querySelector('[data-bank-preview-title]').textContent=form.elements.title.value||'عنوان البنك';
+      previewBody.innerHTML=window.tmQuestionBankWrittenHtml?.(form.elements.content.value)??safe(form.elements.content.value);
+      preview.querySelector('[data-bank-preview-file]').textContent=form.elements.file.files[0]?.name||item.fileName||'';
+      window.enhanceAssessmentCode?.(previewBody);
+    };
+    preview.addEventListener('toggle',updatePreview);
+    form.addEventListener('input',()=>{clearTimeout(previewTimer);previewTimer=setTimeout(updatePreview,150);});
+    form.elements.file.addEventListener('change',updatePreview);
+    document.documentElement.classList.add('question-bank-dialog-open');guard?.begin(form,'question-bank');form.elements.title.focus();
     form.onsubmit=async event=>{
       event.preventDefault();if(busy)return;
+      if(item.archived===true){state.textContent='هذا البنك مؤرشف ولا يمكن نشره.';return;}
       const button=form.querySelector('[type="submit"]'),file=form.elements.file.files[0],values=Object.fromEntries(new FormData(form).entries());delete values.file;
       for(const name of ['grade','term','group'])values[name]=form.elements[name].value;
       values.lectureSource=values.lectureId?(theoryLessons().some(row=>String(row.id)===values.lectureId)?'materials':item.lectureSource||'lectures'):'';
       if(!String(values.content||'').trim()&&!file&&!item.filePath){state.textContent='اكتب أسئلة أو اختر ملف PDF أولًا.';return;}
-      busy=true;button.disabled=true;button.classList.add('is-loading');state.textContent='جارٍ التحقق من الملف…';
+      busy=true;guard?.pending(form,true);button.disabled=true;button.classList.add('is-loading');state.textContent='جارٍ التحقق من الملف…';
       try{
         if(file){
           if(!file.size||file.size>15*1024*1024)throw new Error('اختر ملفًا غير فارغ حتى 15MB.');
@@ -220,11 +281,11 @@
           if(!uploaded){progress.hidden=false;progress.value=0;const normalized=new File([file],file.name,{type:'application/pdf'});uploaded=await window.MFCloud.uploadAttachment(normalized,`curriculum/${values.grade}/question_banks`,{private:true,fileName:`${crypto.randomUUID()}.pdf`,onProgress:update=>{progress.value=update.percent;state.textContent=`جارٍ رفع PDF: ${update.percent}%`;}});}
           values.filePath=uploaded.path;values.fileName=file.name;values.contentType='application/pdf';
         }else{values.filePath=item.filePath||'';values.fileName=item.fileName||'';values.contentType=item.contentType||'';}
-        values.scheduleId=values.groupId=String(form.elements.group.selectedOptions?.[0]?.dataset?.scheduleId||'');values.academicYear=item.academicYear||ctx.academicYear||'';values.allowDownload=form.elements.allowDownload.checked;values.active=values.status==='published';values.order=Number(item.order||0);
+        values.scheduleId=values.groupId=String(form.elements.group.selectedOptions?.[0]?.dataset?.scheduleId||'');values.academicYear=form.elements.academicYear.value||ctx.academicYear||'';values.allowDownload=form.elements.allowDownload.checked;values.active=values.status==='published';values.order=Number(item.order||0);
         state.textContent='اكتمل الرفع؛ جارٍ تأكيد حفظ بنك الأسئلة…';await window.MFCloud.upsertCurriculumEntity({collection:'question_banks',id,data:values});
-        busy=false;close();aToast(values.status==='published'?'تم حفظ بنك الأسئلة ونشره للطلاب المسموح لهم':'تم حفظ بنك الأسئلة');await loadQuestionBanks();
+        busy=false;guard?.saved(form);if(modal.isConnected)cleanup();aToast(values.status==='published'?'تم حفظ بنك الأسئلة ونشره للطلاب المسموح لهم':'تم حفظ بنك الأسئلة');await loadQuestionBanks();
       }catch(error){state.textContent=error?.message||'تعذر الحفظ. يمكنك إعادة المحاولة دون إعادة رفع نفس الملف.';}
-      finally{busy=false;button.disabled=false;button.classList.remove('is-loading');}
+      finally{busy=false;guard?.pending(form,false);button.disabled=false;button.classList.remove('is-loading');}
     };
   }
   window.renderQuestionBanksAdmin=function(){if(typeof content!=='function')return;content(bankWorkspace(false));bindBankWorkspace(false);hydrateIcons();};

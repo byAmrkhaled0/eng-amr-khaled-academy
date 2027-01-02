@@ -92,7 +92,7 @@
     return `<div class="pwa-install-modal" id="pwaInstallModal" role="dialog" aria-modal="true" aria-labelledby="pwaInstallTitle">
       <div class="pwa-install-card card">
         <button type="button" class="pwa-install-close" aria-label="إغلاق" onclick="document.getElementById('pwaInstallModal')?.remove()">×</button>
-        <span class="pwa-app-icon"><img src="assets/technominds-logo.png" alt="شعار Techno Minds"></span>
+        <span class="pwa-app-icon"><img src="${typeof versionAssetUrl==='function'?versionAssetUrl('assets/technominds-logo.png').href:'assets/technominds-logo.png'}" alt="شعار Techno Minds"></span>
         <h2 id="pwaInstallTitle">${isTeacherApp()?'ثبّت لوحة المدرس على الموبايل':'ثبّت Techno Minds على الموبايل'}</h2>
         ${ios?`<ol><li>اضغط زر <b>المشاركة</b> في Safari.</li><li>اختر <b>إضافة إلى الشاشة الرئيسية</b>.</li><li>اضغط <b>إضافة</b>.</li></ol><p>لازم فتح الصفحة من Safari، وليس من المتصفح داخل فيسبوك أو واتساب.</p>`:`<ol><li>افتح قائمة المتصفح <b>⋮</b>.</li><li>اختر <b>تثبيت التطبيق</b> أو <b>إضافة إلى الشاشة الرئيسية</b>.</li><li>وافق على التثبيت.</li></ol><p>التثبيت يحتاج HTTPS ومتصفح Chrome أو Edge حديث.</p>`}
         <button type="button" class="btn primary" onclick="document.getElementById('pwaInstallModal')?.remove()">فهمت</button>
@@ -112,24 +112,12 @@
     if(!button)return;
     if(isStandalone()){button.hidden=true;button.style.display='none';return;}
     button.hidden=false;
-    let installPrompt=null;
     const updateLabel=()=>{
       button.title=isIOS()?(teacherMode?'إضافة لوحة المدرس إلى الشاشة الرئيسية':'إضافة المنصة إلى الشاشة الرئيسية'):(teacherMode?'تثبيت لوحة المدرس كتطبيق':'تثبيت المنصة كتطبيق');
       button.setAttribute('aria-label',button.title);
     };
     updateLabel();
-    window.addEventListener('beforeinstallprompt',()=>{
-      button.hidden=false;button.style.display='';
-    });
-    button.onclick=async()=>{
-      if(installPrompt){
-        installPrompt.prompt();
-        const choice=await installPrompt.userChoice.catch(()=>null);
-        if(choice?.outcome==='accepted'){button.hidden=true;button.style.display='none';}
-        installPrompt=null;window.__mfInstallPrompt=null;
-      }else showInstallHelp();
-    };
-    window.addEventListener('appinstalled',()=>{button.hidden=true;button.style.display='none';if(typeof toast==='function')toast('تم تثبيت المنصة على الموبايل');});
+    window.TechnoMindsInstall?.bind(button,showInstallHelp);
   };
 
   // Login recovery.
@@ -223,9 +211,10 @@
     };
 
     const goAdminSectionV52=window.goAdminSection;
-    window.goAdminSection=function(id,onReady){
+    window.goAdminSection=function(id,onReady,options){
+      id=adminRouteRegistry.canonical(id);
       if(!allowedSections().has(id)){aToast('هذا القسم متاح للمدرس أو المدير فقط');return;}
-      goAdminSectionV52(id,onReady);
+      goAdminSectionV52(id,onReady,options);
     };
 
     const contentV52=content;
@@ -245,10 +234,10 @@
 
     const studentRowV53=function(st){
       const s=normalizeStudent(st),c=calcStudentAdmin(s),manager=isTeacherManager();
-      return `<tr><td><b>${safe(s.studentCode)}</b><small style="display:block">موحّد للطالب وولي الأمر</small></td><td>${safe(s.name)}<small style="display:block">${safe(s.academicYear||'-')} · ${safe(s.term||'-')}</small></td><td>${safe(s.grade)}</td><td>${safe(s.group||'-')}</td><td><span class="badge ${badgeStatus(s.paid)}">${s.paid?'تم الاشتراك':'غير مشترك'}</span></td><td>${c.attendancePct==null?'—':`${c.attendancePct}%`}</td><td>${c.avg||0}%</td><td><div class="pay-row"><button type="button" class="small-btn primary" ${renderActionAttrs("editStudent",[String((s.studentCode)??'')])}>تعديل</button><button type="button" class="small-btn" ${renderActionAttrs("copyStudentCodes",[String((s.studentCode)??'')])}>نسخ الكود</button>${manager?`<button type="button" class="small-btn danger" ${renderActionAttrs("regenerateStudentCode",[String((s.studentCode)??'')])}>تغيير الكود الموحّد</button>`:''}<button type="button" class="small-btn" ${renderActionAttrs("quickPresent",[String((s.studentCode)??'')])}>حضور</button><button type="button" class="small-btn" ${renderActionAttrs("printStudentReport",[String((s.studentCode)??'')])}>تفاصيل</button><button type="button" class="small-btn whatsapp-report-btn" ${renderActionAttrs("sendParentMonthlyReport",[String((s.studentCode)??'')],true)}>واتساب</button>${manager?`<button type="button" class="small-btn danger" ${renderActionAttrs("deleteStudent",[String((s.studentCode)??'')])}>حذف</button>`:''}</div></td></tr>`;
+      return `<tr><td><b>${safe(s.studentCode)}</b><small style="display:block">موحّد للطالب وولي الأمر</small></td><td>${safe(s.name)}<small style="display:block">${safe(s.academicYear||'-')} · ${safe(s.term||'-')}</small></td><td>${safe(s.grade)}</td><td>${safe(s.group||'-')}</td><td><span class="badge ${adminPaymentStatus(s)==='paid'?'good':adminPaymentStatus(s)==='partial'?'warn':''}">${adminPaymentStatus(s)==='paid'?'تم الدفع':adminPaymentStatus(s)==='partial'?'دفع جزئي':adminPaymentStatus(s)===null?'جارٍ التحميل':'لم يتم الدفع'}</span></td><td>${c.attendancePct==null?'—':`${c.attendancePct}%`}</td><td>${c.avg||0}%</td><td><div class="pay-row"><button type="button" class="small-btn primary" ${renderActionAttrs("editStudent",[String((s.studentCode)??'')])}>تعديل</button><button type="button" class="small-btn" ${renderActionAttrs("copyStudentCodes",[String((s.studentCode)??'')])}>نسخ الكود</button>${manager?`<button type="button" class="small-btn danger" ${renderActionAttrs("regenerateStudentCode",[String((s.studentCode)??'')])}>تغيير الكود الموحّد</button>`:''}<button type="button" class="small-btn" ${renderActionAttrs("quickPresent",[String((s.studentCode)??'')])}>حضور</button><button type="button" class="small-btn" ${renderActionAttrs("printStudentReport",[String((s.studentCode)??'')])}>تفاصيل</button><button type="button" class="small-btn whatsapp-report-btn" ${renderActionAttrs("sendParentMonthlyReport",[String((s.studentCode)??'')],true)}>واتساب</button>${manager?`<button type="button" class="small-btn danger" ${renderActionAttrs("deleteStudent",[String((s.studentCode)??'')])}>حذف</button>`:''}</div></td></tr>`;
     };
     studentRow=studentRowV53;
-    studentMobileCards=function(rows){return `<div class="student-mobile-cards">${rows.map(st=>{const s=normalizeStudent(st),c=calcStudentAdmin(s),manager=isTeacherManager();return `<article class="mobile-admin-card"><div class="mobile-admin-card-head"><div><b>${safe(s.name)}</b><small>${safe(s.studentCode)} · ${safe(s.grade)} · ${safe(s.group||'-')}</small><small>${safe(s.academicYear||'-')} · ${safe(s.term||'-')}</small></div><span class="badge ${badgeStatus(s.paid)}">${s.paid?'مشترك':'غير مشترك'}</span></div><div class="mobile-card-kpis"><span><small>الحضور</small><b>${c.attendancePct==null?'—':`${c.attendancePct}%`}</b></span><span><small>الدرجات</small><b>${c.avg||0}%</b></span><span><small>كود الدخول</small><b>${safe(s.studentCode)}</b></span></div><div class="mobile-primary-actions"><button type="button" class="small-btn primary" ${renderActionAttrs("editStudent",[String((s.studentCode)??'')])}>تعديل</button><button type="button" class="small-btn" ${renderActionAttrs("quickPresent",[String((s.studentCode)??'')])}>حضور</button><button type="button" class="small-btn whatsapp-report-btn" ${renderActionAttrs("sendParentMonthlyReport",[String((s.studentCode)??'')],true)}>واتساب</button></div><details class="admin-more-actions"><summary>المزيد من الإجراءات</summary><div class="mobile-actions"><button type="button" class="small-btn" ${renderActionAttrs("copyStudentCodes",[String((s.studentCode)??'')])}>نسخ الكود</button>${manager?`<button type="button" class="small-btn danger" ${renderActionAttrs("regenerateStudentCode",[String((s.studentCode)??'')])}>تغيير الكود الموحّد</button>`:''}<button type="button" class="small-btn" ${renderActionAttrs("printStudentReport",[String((s.studentCode)??'')])}>التفاصيل</button>${manager?`<button type="button" class="small-btn danger" ${renderActionAttrs("deleteStudent",[String((s.studentCode)??'')])}>حذف الطالب</button>`:''}</div></details></article>`;}).join('')||'<p class="section-desc">لا يوجد طلاب.</p>'}</div>`;};
+    studentMobileCards=function(rows){return `<div class="student-mobile-cards">${rows.map(st=>{const s=normalizeStudent(st),c=calcStudentAdmin(s),manager=isTeacherManager();return `<article class="mobile-admin-card"><div class="mobile-admin-card-head"><div><b>${safe(s.name)}</b><small>${safe(s.studentCode)} · ${safe(s.grade)} · ${safe(s.group||'-')}</small><small>${safe(s.academicYear||'-')} · ${safe(s.term||'-')}</small></div><span class="badge ${adminPaymentStatus(s)==='paid'?'good':adminPaymentStatus(s)==='partial'?'warn':''}">${adminPaymentStatus(s)==='paid'?'تم الدفع':adminPaymentStatus(s)==='partial'?'دفع جزئي':adminPaymentStatus(s)===null?'جارٍ التحميل':'لم يتم الدفع'}</span></div><div class="mobile-card-kpis"><span><small>الحضور</small><b>${c.attendancePct==null?'—':`${c.attendancePct}%`}</b></span><span><small>الدرجات</small><b>${c.avg||0}%</b></span><span><small>كود الدخول</small><b>${safe(s.studentCode)}</b></span></div><div class="mobile-primary-actions"><button type="button" class="small-btn primary" ${renderActionAttrs("editStudent",[String((s.studentCode)??'')])}>تعديل</button><button type="button" class="small-btn" ${renderActionAttrs("quickPresent",[String((s.studentCode)??'')])}>حضور</button><button type="button" class="small-btn whatsapp-report-btn" ${renderActionAttrs("sendParentMonthlyReport",[String((s.studentCode)??'')],true)}>واتساب</button></div><details class="admin-more-actions"><summary>المزيد من الإجراءات</summary><div class="mobile-actions"><button type="button" class="small-btn" ${renderActionAttrs("copyStudentCodes",[String((s.studentCode)??'')])}>نسخ الكود</button>${manager?`<button type="button" class="small-btn danger" ${renderActionAttrs("regenerateStudentCode",[String((s.studentCode)??'')])}>تغيير الكود الموحّد</button>`:''}<button type="button" class="small-btn" ${renderActionAttrs("printStudentReport",[String((s.studentCode)??'')])}>التفاصيل</button>${manager?`<button type="button" class="small-btn danger" ${renderActionAttrs("deleteStudent",[String((s.studentCode)??'')])}>حذف الطالب</button>`:''}</div></details></article>`;}).join('')||'<p class="section-desc">لا يوجد طلاب.</p>'}</div>`;};
 
     window.refreshStudentsTable=function(){
       let rows=adminData.students.map(normalizeStudent);
@@ -337,7 +326,7 @@
       if(!ACADEMIC_YEAR_PATTERN.test(academicYear))return aToast('اكتب العام الدراسي بصيغة 2026/2027');
       const term=prompt('الترم',s.term||currentAcademicContext().term);if(term===null)return;
       const schedule=(adminData.groups||[]).find(item=>String(item.name||item.group||'')===String(group)&&(typeof adminSameAcademic!=='function'||adminSameAcademic(item.grade,grade)));const before={...s},updated={...s,name,studentName:name,parentPhone,grade,group,groupId:schedule?.id||'',scheduleId:schedule?.id||'',scheduleDays:schedule?.days||'',scheduleStartTime:schedule?.startTime||'',scheduleEndTime:schedule?.endTime||'',groupAssignmentPending:!schedule,academicYear,term:ACADEMIC_TERMS.includes(term)?term:currentAcademicContext().term,notes:prompt('ملاحظات المدرس',s.notes||'')??s.notes??''};
-      try{if(!window.MFCloud?.saveStudent)throw new Error('Student service unavailable');await window.MFCloud.saveStudent(updated);Object.assign(s,updated);saveData(adminData);aToast('تم تحديث بيانات الطالب');renderStudents();}
+      try{if(!window.MFCloud?.saveStudent)throw new Error('Student service unavailable');await window.MFCloud.saveStudent(updated);Object.assign(s,updated);adminRosterState.upsert(s);adminPaymentPeriods.signature='';saveData(adminData);aToast('تم تحديث بيانات الطالب');renderStudents();}
       catch(error){Object.assign(s,before);aToast(adminActionErrorMessage(error,'تعذر تحديث بيانات الطالب.'));}
     };
     window.deleteStudent=async function(code){
@@ -346,7 +335,7 @@
       if(!confirm('سيتم إنشاء نسخة استرجاع للطالب ثم حذف بياناته. متابعة؟'))return;
       const student=adminData.students.find(s=>stCode(s)===code);
       studentDeletionPending.add(code);
-      try{const result=await window.MFCloud?.deleteStudentSafely?.(student||{studentCode:code});if(!result?.ok)throw new Error('تعذر تأكيد الحذف');adminData.students=adminData.students.filter(s=>stCode(s)!==code);saveData(adminData);aToast(result.backupMode==='browser'?'تم تنزيل نسخة استرجاع وحذف الطالب':'تم حفظ نسخة استرجاع وحذف الطالب');renderStudents();}
+      try{const result=await window.MFCloud?.deleteStudentSafely?.(student||{studentCode:code});if(!result?.ok)throw new Error('تعذر تأكيد الحذف');adminRosterState.invalidate(code);adminData.students=adminData.students.filter(s=>stCode(s)!==code);saveData(adminData);aToast(result.backupMode==='browser'?'تم تنزيل نسخة استرجاع وحذف الطالب':'تم حفظ نسخة استرجاع وحذف الطالب');renderStudents();}
       catch(error){aToast(adminActionErrorMessage(error,'تعذر حذف الطالب بأمان، ولم يتم حذفه من القائمة.'));}
       finally{studentDeletionPending.delete(code);}
     };
@@ -471,10 +460,13 @@
     {q:'أشوف مواعيد ومجموعة الطالب فين؟',keys:'ميعاد مواعيد جدول مجموعة حصة',a:'بعد إدخال كود الطالب ستظهر المجموعة وجدولها داخل صفحة الطالب. لو الجدول غير ظاهر تواصل مع المدرس.'},
     {q:'أعرف الحضور والغياب إزاي؟',keys:'حضور غياب حضرت غبت',a:'سجل الحضور والغياب موجود داخل صفحة الطالب وصفحة ولي الأمر، ويتم تحديثه بعد تسجيل الحضور.'},
     {q:'أشوف الدرجات والنتائج فين؟',keys:'درجة درجات نتيجة نتائج امتحان',a:'تظهر الدرجات في صفحة الطالب وولي الأمر، ونتائج الاختبارات تظهر بعد التسليم أو بعد تصحيح الأسئلة المقالية.'},
-    {q:'أدخل الامتحان إزاي؟',keys:'امتحان اختبار ابدأ',a:'افتح صفحة الاختبارات، اكتب كود الطالب، ثم اختر الامتحان المتاح لمسارك واضغط بدء.',link:'exams.html',label:'فتح الاختبارات'},
+    {q:'أدخل الامتحان إزاي؟',keys:'امتحان امتحانات اختبار اختبارات ابدأ exams',a:'افتح بوابة الطالب ثم الاختبارات، واختار الامتحان المتاح لمسارك واضغط بدء. تقدر كمان تستخدم صفحة الاختبارات بكود الطالب.',link:'student.html#exams',label:'فتح الاختبارات',tab:'exams'},
     {q:'خرجت من الامتحان قبل التسليم',keys:'خرجت قفلت امتحان حفظ اجابات اكمل',a:'ارجع من نفس الجهاز والمتصفح قبل انتهاء الوقت؛ المنصة تحفظ المحاولة لتكملها.'},
     {q:'الامتحان مش ظاهر',keys:'امتحان مش ظاهر غير موجود',a:'تأكد من كود الطالب وموعد فتح الامتحان وأنه مخصص لمسارك ومجموعتك. بعد ذلك حدّث الصفحة.'},
-    {q:'أرفع الواجب إزاي؟',keys:'واجب ارفع ملف صورة pdf تسليم',a:'ادخل صفحة الطالب، افتح قسم الواجبات، اختر الملف ثم اضغط رفع. تأكد أن حجم الملف داخل الحد المسموح.'},
+    {q:'أرفع الواجب إزاي؟',keys:'واجب واجبات حل تسليم ارفع رفع ملف pdf homework',a:'افتح بوابة الطالب ثم الواجبات. اختار الواجب وأكمل الإجابات أو ارفع الملف لو نوع الواجب يسمح، وبعدها سلّم. المسودة بتتحفظ على نفس الجهاز.',link:'student.html#homework',label:'فتح الواجبات',tab:'homework'},
+    {q:'ألاقي المحاضرات فين؟',keys:'محاضره محاضرات محاضراتي lecture lectures درس دروس',a:'ادخل بوابة الطالب وافتح المحاضرات. المحتوى المتاح بيظهر حسب المسار والمجموعة وسياسة النشر.',link:'student.html#lectures',label:'فتح المحاضرات',tab:'lectures'},
+    {q:'أسجل خروج من حسابي إزاي؟',keys:'تسجيل خروج اخرج خروج logout signout اقفل حسابي',a:'من قائمة الحساب في بوابة الطالب اختار تسجيل الخروج. خلّص الامتحان أو الواجب المفتوح الأول عشان ما تقاطعش شغلك.',link:'student.html',label:'فتح بوابة الطالب'},
+    {q:'أدخل حسابي منين؟',keys:'حساب حسابي دخول اسجل تسجيل دخول login access',a:'افتح بوابة الطالب واكتب كودك الرقمي. لو بتتابع كولي أمر افتح بوابة ولي الأمر واستخدم الكود المخصص للمتابعة.',link:'student.html',label:'فتح بوابة الطالب'},
     {q:'ألاقي التدريبات والأسئلة فين؟',keys:'مراجعة تدريبات ملفات مذكرة اسئلة بنك',a:'التدريبات والتحديات البرمجية متاحان من صفحات المحتوى، ويمكنك تصفية المحتوى حسب المسار.',link:'materials.html',label:'فتح التدريبات'},
     {q:'أعرف حالة الدفع إزاي؟',keys:'دفع دفعت فلوس مصاريف حالة الدفع',a:'حالة الدفع تظهر داخل تقرير الطالب وولي الأمر. الدفع يتم داخل الأكاديمية فقط ولا يوجد دفع إلكتروني بالموقع.'},
     {q:'الموقع مش بيفتح أو البيانات مش ظاهرة',keys:'مشكلة مش بيفتح بيانات انترنت خطأ',a:'تأكد من الإنترنت، حدّث الصفحة، ثم جرّب إغلاق الموقع وفتحه. لو استمرت المشكلة تواصل مع المدرس وأرسل صورة للشاشة.'},
@@ -483,18 +475,123 @@
     {q:'عايز أتواصل مع المدرس',keys:'تواصل واتساب كلم مستر مساعدة',a:'استخدم زر التواصل الرسمي في الصفحة الرئيسية لإرسال استفسارك مباشرة.',link:'index.html#contact',label:'فتح التواصل'}
   ];
 
-  function normalizeHelpText(value){return String(value||'').toLowerCase().replace(/[أإآ]/g,'ا').replace(/ة/g,'ه').replace(/ى/g,'ي').replace(/[^\u0600-\u06ff0-9 ]/g,' ').replace(/\s+/g,' ').trim();}
-  function helpAnswerCard(item){return `<div class="student-help-answer"><b>${safeText(item.q)}</b><p>${safeText(item.a)}</p>${item.link?`<a href="${item.link}" class="small-btn primary">${safeText(item.label||'فتح الصفحة')}</a>`:''}</div>`;}
+  function normalizeHelpText(value){return String(value||'').toLowerCase().replace(/[\p{M}ـ]/gu,'').replace(/[أإآٱ]/g,'ا').replace(/ة/g,'ه').replace(/ى/g,'ي').replace(/[^\p{L}\p{N}\s]/gu,' ').replace(/\s+/g,' ').trim();}
+  const helpStopWords=new Set(normalizeHelpText('ازاي إزاي عايز عاوز فين منين ممكن لو ايه كيف اعرف اشوف افتح ادخل في من علي عن هو هي انا ليه ده دي طالب صفحه بوابه كود مش حاجه غير فاهم').split(' '));
+  const helpAliases={اشغل:'تشغيل',شغل:'تشغيل',تشغل:'تشغيل',بايثون:'python',جافاسكريبت:'javascript',واجبي:'واجبات',واجب:'واجبات',واجباتي:'واجبات',محاضره:'محاضرات',محاضرتي:'محاضرات',محاضراتي:'محاضرات',امتحان:'امتحانات',امتحاني:'امتحانات',امتحاناتي:'امتحانات',اختبار:'اختبارات',اختباري:'اختبارات',اختباراتي:'اختبارات',درجتي:'درجات',درجاتي:'درجات',نتيجتي:'نتائج',نتائجي:'نتائج',حسابي:'حساب',حسابات:'حساب',المنصه:'منصه',اثبت:'تثبيت',اثبتها:'تثبيت',ثبت:'تثبيت',اثبتلي:'تثبيت',اخرج:'خروج',اخرجني:'خروج',تسجيلخروج:'logout',signout:'logout'};
+  function helpTokens(value){
+    return new Set(normalizeHelpText(value).split(' ').map(word=>word.replace(/^وال/,'').replace(/^ال/,'')).map(word=>helpAliases[word]||word).filter(word=>word.length>1&&!helpStopWords.has(word)));
+  }
+  function matchHelpIntent(query){
+    const tokens=helpTokens(query);
+    if(!tokens.size)return -1;
+    const phrase=normalizeHelpText(query);
+    const has=(...words)=>words.some(word=>tokens.has(word));
+    const byKey=key=>studentHelpItems.findIndex(item=>item.keys.split(' ').includes(key));
+    if(has('logout','خروج')||(/\b(?:sign|log)\s+out\b/.test(phrase))||/(?:اطلع|اقفل|افصل)\s+(?:من\s+)?(?:ال)?حساب/.test(phrase))return byKey('logout');
+    if(has('تثبيت')||(/\binstall(?:ation)?\b/.test(phrase))||(/(?:انزل|نزل|احمل)\s+(?:ال)?(?:منصه|تطبيق|موقع)/.test(phrase)))return byKey('تثبيت');
+    if(has('درجات','درجه','نتائج','تقدير','تقديرات'))return byKey('درجات');
+    if(has('واجبات','homework'))return byKey('واجبات');
+    if(has('محاضرات','lecture','lectures','درس','دروس'))return byKey('lecture');
+    if(/كود\s+(?:ال)?طالب|(?:ضعت|نسيت|نسيتلي)\s+.*كود/.test(phrase))return studentHelpItems.findIndex(item=>item.q.includes('أجيب كود'));
+    if(/(?:امتحان|اختبار)/.test(phrase)&&/(?:مش ظاهر|مش موجود|غير موجود|مش لاقي)/.test(phrase))return studentHelpItems.findIndex(item=>item.q.includes('مش ظاهر'));
+    if(has('امتحانات','اختبارات','exams'))return studentHelpItems.findIndex(item=>item.q.includes('أدخل الامتحان'));
+    if(has('حساب','login')&&(/(?:ادخل|دخول|اسجل|تسجيل|login|حساب)/.test(phrase)))return byKey('login');
+    if(tokens.size===1&&(tokens.has('امتحان')||tokens.has('اختبار')))return studentHelpItems.findIndex(item=>item.q.includes('أدخل الامتحان'));
+    let best=-1,score=0,tied=false;
+    studentHelpItems.forEach((item,index)=>{
+      const keys=helpTokens(item.keys),question=helpTokens(item.q);
+      let current=0;
+      for(const token of tokens)current+=keys.has(token)?3:question.has(token)?1:0;
+      if(current>score){best=index;score=current;tied=false;}
+      else if(current&&current===score)tied=true;
+    });
+    return score>=3&&!tied?best:-1;
+  }
+  function helpAnswerCard(item){return `<div class="student-help-answer"><b>${safeText(item.q)}</b><p>${safeText(item.a)}</p>${item.link?`<a href="${item.link}" ${item.tab?`data-help-tab="${item.tab}"`:''} class="small-btn primary">${safeText(item.label||'فتح الصفحة')}</a>`:''}</div>`;}
   function initStudentHelp(){
     if(document.getElementById('adminRoot')||document.getElementById('studentHelpButton'))return;
-    document.body.insertAdjacentHTML('beforeend',`<button id="studentHelpButton" class="student-help-button robot-faq-btn" type="button" aria-label="افتح مساعد Techno Minds" title="مساعد Techno Minds" aria-expanded="false"><span class="tm-robot-icon" aria-hidden="true"><svg viewBox="0 0 48 48" fill="none"><path d="M24 8V4m-3 0h6"/><rect x="8" y="11" width="32" height="28" rx="10"/><path d="M8 23H4v9h4m32-9h4v9h-4M16 39v5m16-5v5"/><circle cx="18" cy="24" r="3" fill="currentColor" stroke="none"/><circle cx="30" cy="24" r="3" fill="currentColor" stroke="none"/><path d="M17 32c4 3 10 3 14 0"/></svg></span><span class="tm-robot-pulse"></span></button><section id="studentHelpPanel" class="student-help-panel" hidden aria-label="مساعد Techno Minds"><header><div><b>روبوت Techno Minds</b><small>اسأل عن م. عمرو أو المنصة أو خدمات الطالب</small></div><button type="button" id="studentHelpClose" aria-label="إغلاق">×</button></header><form id="studentHelpSearch"><input name="question" autocomplete="off" placeholder="مثال: أشغّل الكود منين؟" aria-label="اكتب سؤالك"><button type="submit">إرسال</button></form><div id="studentHelpAnswer" aria-live="polite"><p>أقدر أساعدك في التعرف على م. عمرو، المسار، الحجز، المعمل العملي، بوابات المتابعة والاختبارات.</p></div><div class="student-help-questions">${studentHelpItems.map((item,index)=>`<button type="button" data-help-index="${index}">${safeText(item.q)}</button>`).join('')}</div></section>`);
+    document.body.insertAdjacentHTML('beforeend',`<button id="studentHelpButton" class="student-help-button robot-faq-btn" type="button" aria-label="افتح Techno Minds Assistant" title="Techno Minds Assistant" aria-expanded="false"><span class="tm-robot-icon" aria-hidden="true"><img src="${typeof versionAssetUrl==='function'?versionAssetUrl('assets/techno-assistant-mark.svg').href:'assets/techno-assistant-mark.svg'}" alt=""></span><span class="tm-robot-pulse"></span></button><section id="studentHelpPanel" class="student-help-panel" hidden aria-label="Techno Minds Assistant"><header><div class="tm-assistant-heading"><span class="tm-assistant-avatar" aria-hidden="true"><img src="${typeof versionAssetUrl==='function'?versionAssetUrl('assets/techno-assistant.svg').href:'assets/techno-assistant.svg'}" alt=""></span><span><b>Techno Minds Assistant</b><small>مساعدك في التعلّم واستخدام المنصة</small></span></div><button type="button" id="studentHelpClose" aria-label="إغلاق المساعد" title="إغلاق المساعد"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button></header><form id="studentHelpSearch" data-allow-rapid-submit="true"><input name="question" autocomplete="off" placeholder="مثال: أشغّل الكود منين؟" aria-label="اكتب سؤالك"><button type="submit">إرسال</button></form><div id="studentHelpAnswer" aria-live="polite"><div class="tm-assistant-welcome"><span class="tm-assistant-avatar" aria-hidden="true"><img src="${typeof versionAssetUrl==='function'?versionAssetUrl('assets/techno-assistant.svg').href:'assets/techno-assistant.svg'}" alt=""></span><p>أهلًا! أقدر أساعدك في المسارات والحجز والتدريب والاختبارات وخدمات حسابك.</p></div></div><div class="student-help-questions">${studentHelpItems.map((item,index)=>`<button type="button" data-help-index="${index}">${safeText(item.q)}</button>`).join('')}</div></section>`);
     const button=document.getElementById('studentHelpButton'),panel=document.getElementById('studentHelpPanel'),answer=document.getElementById('studentHelpAnswer');
-    const toggle=open=>{panel.hidden=!open;button.setAttribute('aria-expanded',String(open));if(open)panel.querySelector('input')?.focus();};
-    const show=index=>{answer.innerHTML=helpAnswerCard(studentHelpItems[index]);};
-    button.onclick=()=>toggle(panel.hidden);document.getElementById('studentHelpClose').onclick=()=>toggle(false);
-    panel.querySelectorAll('[data-help-index]').forEach(el=>el.onclick=()=>show(Number(el.dataset.helpIndex)));
-    document.getElementById('studentHelpSearch').onsubmit=event=>{event.preventDefault();const query=normalizeHelpText(event.target.question.value);if(!query)return;let best=-1,score=0;studentHelpItems.forEach((item,index)=>{const words=normalizeHelpText(item.q+' '+item.keys).split(' ');const current=words.filter(word=>word.length>2&&query.includes(word)).length;if(current>score){score=current;best=index;}});answer.innerHTML=best>=0?helpAnswerCard(studentHelpItems[best]):`<div class="student-help-answer"><b>محتاج مساعدة إضافية؟</b><p>مش لاقي إجابة دقيقة للسؤال ده. تواصل مع المدرس واكتب سؤالك بالتفصيل.</p><a href="index.html#contact" class="small-btn primary">التواصل مع المدرس</a></div>`;};
-    panel.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();toggle(false);button.focus({preventScroll:true});}});
+    const heroActions=document.querySelector('#home .hero-cta');
+    if(heroActions){
+      let scheduled=false;
+      const positionHelp=()=>{
+        scheduled=false;
+        if(!matchMedia('(max-width: 700px)').matches){button.style.removeProperty('--tm-help-lift');return;}
+        const action=heroActions.getBoundingClientRect(),height=button.offsetHeight||54;
+        const baseTop=window.innerHeight-78-height;
+        const lift=action.top<baseTop+height&&action.bottom>baseTop?Math.ceil(baseTop+height-action.top+8):0;
+        button.style.setProperty('--tm-help-lift',Math.max(0,lift)+'px');
+      };
+      const scheduleHelp=()=>{if(!scheduled){scheduled=true;requestAnimationFrame(positionHelp);}};
+      window.addEventListener('scroll',scheduleHelp,{passive:true});
+      window.addEventListener('resize',scheduleHelp,{passive:true});
+      window.addEventListener('load',scheduleHelp,{once:true});
+      scheduleHelp();
+    }
+    let activeQuestion=null,inlineAnswer=null;
+    const clearInline=()=>{
+      activeQuestion?.setAttribute('aria-expanded','false');
+      inlineAnswer?.remove();activeQuestion=null;inlineAnswer=null;
+    };
+    const scrollToAnswer=node=>{
+      if(!node)return;
+      requestAnimationFrame(()=>{
+        const headerHeight=panel.querySelector('header')?.offsetHeight||0;
+        const bounds=panel.getBoundingClientRect(),target=node.getBoundingClientRect();
+        const top=target.top-bounds.top+panel.scrollTop-headerHeight-10;
+        panel.scrollTo({top:Math.max(0,top),behavior:'auto'});
+      });
+    };
+    const returnFocus=()=>{
+      const proxy=document.querySelector('.account-assistant-trigger');
+      (button.getClientRects().length?button:proxy)?.focus({preventScroll:true});
+    };
+    const toggle=open=>{
+      panel.hidden=!open;button.setAttribute('aria-expanded',String(open));
+      if(open){panel.querySelector('input')?.focus({preventScroll:true});}
+      else returnFocus();
+    };
+    button.onclick=()=>toggle(panel.hidden);
+    document.getElementById('studentHelpClose').onclick=()=>toggle(false);
+    panel.querySelectorAll('[data-help-index]').forEach(el=>{
+      const index=Number(el.dataset.helpIndex);
+      el.setAttribute('aria-expanded','false');
+      el.setAttribute('aria-controls','student-help-inline-'+index);
+      el.onclick=()=>{
+        const wasOpen=activeQuestion===el;
+        clearInline();
+        if(wasOpen)return;
+        activeQuestion=el;el.setAttribute('aria-expanded','true');
+        inlineAnswer=document.createElement('div');
+        inlineAnswer.id='student-help-inline-'+index;
+        inlineAnswer.className='student-help-inline';
+        inlineAnswer.innerHTML=helpAnswerCard(studentHelpItems[index]);
+        el.after(inlineAnswer);
+        scrollToAnswer(el);
+      };
+    });
+    document.getElementById('studentHelpSearch').onsubmit=event=>{
+      event.preventDefault();
+      const query=normalizeHelpText(event.currentTarget.elements.namedItem('question')?.value);if(!query)return;
+      clearInline();
+      const best=matchHelpIntent(query);
+      answer.innerHTML=best>=0?helpAnswerCard(studentHelpItems[best]):`<div class="student-help-answer"><b>محتاج مساعدة إضافية؟</b><p>مش لاقي إجابة دقيقة للسؤال ده. تواصل مع المدرس واكتب سؤالك بالتفصيل.</p><a href="index.html#contact" class="small-btn primary">التواصل مع المدرس</a></div>`;
+      scrollToAnswer(answer);
+    };
+    panel.addEventListener('click',event=>{
+      const link=event.target.closest('a');if(!link)return;
+      if(window.protectedStudentWorkOpen?.()){
+        event.preventDefault();
+        const notice=document.createElement('p');notice.setAttribute('role','status');
+        notice.textContent='كمّل الامتحان أو الواجب المفتوح الأول.';
+        link.after(notice);return;
+      }
+      if(!link.dataset.helpTab||!location.pathname.endsWith('/student.html'))return;
+      const target=document.querySelector('#studentResult [data-student-tab="'+link.dataset.helpTab+'"]');
+      if(target){event.preventDefault();target.click();toggle(false);}
+    });
+    panel.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();toggle(false);}});
     if(typeof hydrateIcons==='function')hydrateIcons();window.__tmPlaceMobileTools?.();
   }
 
@@ -548,17 +645,11 @@
   compactNavigation(document.querySelector('#studentResult .student-tabbar'),()=>true,'المزيد');
   compactNavigation(document.querySelector('#parentResult .parent-tabbar'),el=>['overview','attendance','report'].includes(el.dataset.parentSection),'المزيد');
   const compact=window.matchMedia('(max-width:700px)').matches,target=document.querySelector('#parentResult .tm-nav-more-list')||document.querySelector('.tm-public-more-list');
-  for(const id of ['studentHelpButton','accountAccessButton']){
+  const helperState=mobileTools.get('studentHelpButton'),helper=helperState?.button||document.getElementById('studentHelpButton');
+  if(helper){if(helperState?.marker?.parentNode)helperState.marker.replaceWith(helper);helper.classList.remove('tm-menu-tool');mobileTools.delete('studentHelpButton');}
+  for(const id of ['accountAccessButton']){
    let state=mobileTools.get(id);const button=document.getElementById(id)||state?.button;if(!button)continue;
    if(state&&state.button!==button){state.marker.remove();mobileTools.delete(id);state=null;}
-   if(id!=='accountAccessButton'){
-    let label=button.querySelector(':scope>.tm-public-tool-label');
-    if(compact&&target&&document.body.dataset.account!=='student'){
-     if(!label){label=document.createElement('span');label.className='tm-public-tool-label';label.setAttribute('aria-hidden','true');button.append(label);}
-     const title='مساعد Techno Minds';
-     if(label.textContent!==title)label.textContent=title;
-    }else label?.remove();
-   }
    if(document.body.dataset.account==='student'){if(state){state.marker.replaceWith(button);button.classList.remove('tm-menu-tool');mobileTools.delete(id);}continue;}
    if(compact&&target){if(!state){const marker=document.createComment('mobile tool home');button.before(marker);state={button,marker};mobileTools.set(id,state);}if(button.parentElement!==target)target.append(button);button.classList.add('tm-menu-tool');if(!button.__tmMenuCloseBound){button.addEventListener('click',()=>{const menu=button.closest('details');if(menu)menu.open=false;});button.__tmMenuCloseBound=true;}}
    else if(state){state.marker.replaceWith(button);button.classList.remove('tm-menu-tool');mobileTools.delete(id);}

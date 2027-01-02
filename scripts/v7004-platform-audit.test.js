@@ -17,6 +17,7 @@ test('live booking listener updates the final attention renderer without a secon
     navigator:{onLine:true},Intl,Notification:undefined};
   context.window=context;
   vm.createContext(context);require('./testing/render-actions')(context);
+  vm.runInContext(read('assets/admin-roster-state.js'),context,{filename:'assets/admin-roster-state.js'});
   vm.runInContext(read('assets/admin.js'),context,{filename:'assets/admin.js'});
   vm.runInContext(read('assets/v64-admin-operations.js'),context,{filename:'assets/v64-admin-operations.js'});
   let subscription,reads=0,bookingsPage=0;

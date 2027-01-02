@@ -8,7 +8,7 @@ async function reset(price=500){await summary().delete();const docs=await s.db.c
 test.before(async()=>{await s.seed();});
 test('A: no summary initializes a configured 500 course',async()=>{await reset();assert.equal((await pay('A')).expectedAmount,500);});
 test('B: legacy zero summary pays without a second price save',async()=>{await reset();await summary().set({studentCode:s.code,course:s.grade,month:'سبتمبر',academicYear:'2026/2027',expectedAmount:0,paidAmount:0});assert.equal((await pay('B')).paidAmount,500);});
-test('C: a valid monthly summary stays locked when configured price changes',async()=>{await reset(600);await summary().set({expectedAmount:500,paidAmount:0});assert.equal((await pay('C')).expectedAmount,500);});
+test('C: a valid monthly summary stays locked when configured price changes',async()=>{await reset(600);await summary().set({studentCode:s.code,course:s.grade,month:'سبتمبر',academicYear:'2026/2027',expectedAmount:500,paidAmount:0});assert.equal((await pay('C')).expectedAmount,500);});
 test('D: explicit free course cannot be charged using fabricated browser amount',async()=>{await reset(0);await assert.rejects(pay('D'),e=>e.code==='failed-precondition');assert.equal((await s.db.collection('payment_transactions').get()).size,0);});
 test('E: partial payment resolves remaining amount correctly',async()=>{await reset();const r=await pay('E',200);assert.equal(r.remainingAmount,300);assert.equal(r.status,'partial');});
 test('F: fully paid period denies a new charge; existing request is idempotent',async()=>{await reset();await pay('F');assert.equal((await pay('F')).duplicate,true);await assert.rejects(pay('F-again'),e=>e.code==='failed-precondition');assert.equal((await s.db.collection('payment_transactions').get()).size,1);});

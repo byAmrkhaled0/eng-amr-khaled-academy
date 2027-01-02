@@ -26,6 +26,22 @@ function rowMatchesMonth(row={},fields=[],monthKey=''){
   const fallback=dateKey(row.date||row.submittedAt||row.completedAt||row.lastOpenedAt||row.createdAt||row.updatedAt);
   return fallback.slice(0,7)===monthKey;
 }
+// Completion belongs to submission month. A confirmed grade belongs to the
+// review month, or submission month for legacy records without a review date.
+function homeworkRowsForPeriod(rows=[],monthKey=''){
+  const submissions=[],grades=[],seen=new Set();
+  for(const row of rows){
+    const id=String(row.id||'');
+    if(id&&seen.has(id))continue;
+    if(id)seen.add(id);
+    const submitted=dateKey(row.submittedAt||row.date||row.createdAt).slice(0,7);
+    const graded=dateKey(row.reviewedAt||row.gradedAt).slice(0,7)||submitted;
+    if(submitted===monthKey)submissions.push(graded&&graded!==monthKey
+      ?{...row,score:null,grade:null,earnedScore:null,needsManualReview:true}:row);
+    if(graded===monthKey)grades.push(row);
+  }
+  return {submissions,grades};
+}
 function membershipAt(student,transfers,date){
   const joined=dateKey(student.acceptedAt||student.activatedAt||student.enrolledAt||student.createdAt);
   if(joined&&date<joined)return null;
@@ -135,7 +151,8 @@ function calculateMonthlyReport(input={}){
   const classProgress=(input.homeworks||[]).filter(isClassProgress).map(row=>({id:row.id||'',title:row.homeworkTitle||row.title||'واجب الحصة',status:row.status||'تم عمل الواجب',date:row.submittedAt||row.date||'',completed:row.completed===true}));
   const latest=newestBy((input.homeworks||[]).filter(row=>!isClassProgress(row)),assignmentIdentity);
   const homeworkRows=assignments.map(assignment=>{
-    const raw=latest.get(String(assignment.id)),percentage=raw?scorePercent(raw):null;
+    const raw=latest.get(String(assignment.id)),maxScore=raw?(rowMaxScore(raw)??asNumber(assignment.totalScore??assignment.maxScore)):null;
+    const percentage=raw?scorePercent({...raw,maxScore}):null;
     const submission=raw?{...raw,score:percentage===null?null:rowScore(raw),maxScore:rowMaxScore(raw)||assignment.totalScore||null,percentage}:null;
     const due=assignment.dueDate?scheduledTimeMillis(assignment.dueDate.length===10?`${assignment.dueDate}T23:59:59`:assignment.dueDate):null;
     const late=Boolean(submission&&due&&Date.parse(submission.submittedAt)>due);
@@ -155,9 +172,24 @@ function calculateMonthlyReport(input={}){
     });
   }
   const requiredHw=homeworkRows.filter(row=>row.required),submittedHw=homeworkRows.filter(row=>row.submission),submittedRequiredHw=requiredHw.filter(row=>row.submission),missingHw=homeworkRows.filter(row=>row.status==='missing'),lateHw=submittedHw.filter(row=>row.late);
-  const homeworkGrades=submittedHw.map(row=>row.submission.percentage).filter(Number.isFinite),homeworkGradeAvg=homeworkGrades.length?Math.round(homeworkGrades.reduce((sum,grade)=>sum+grade,0)/homeworkGrades.length*100)/100:null;
+  const gradeCandidates=input.homeworkGradeRows===undefined?null:newestBy(input.homeworkGradeRows.filter(row=>!isClassProgress(row)),assignmentIdentity);
+  const gradeRows=gradeCandidates===null?submittedHw.map(row=>row.submission).filter(row=>Number.isFinite(row.percentage)):
+    [...gradeCandidates.entries()].map(([id,row])=>({
+      id:row.id||'',assignmentId:id,submittedAt:row.submittedAt||'',reviewedAt:row.reviewedAt||row.gradedAt||'',
+      score:rowScore(row),maxScore:rowMaxScore(row)??asNumber(assignments.find(a=>String(a.id)===id)?.totalScore),
+      percentage:scorePercent({...row,maxScore:rowMaxScore(row)??asNumber(assignments.find(a=>String(a.id)===id)?.totalScore)})
+    })).filter(row=>Number.isFinite(row.percentage));
+  const homeworkGrades=gradeRows.map(row=>row.percentage),homeworkGradeAvg=homeworkGrades.length?Math.round(homeworkGrades.reduce((sum,grade)=>sum+grade,0)/homeworkGrades.length*100)/100:null;
   const homeworkCompletionPct=requiredHw.length?clamp(submittedRequiredHw.length/requiredHw.length*100):null;
   const timed=submittedHw.filter(row=>row.assignment.dueDate),onTimePct=timed.length?clamp((timed.length-lateHw.length)/timed.length*100):null;
+  // Show a review from a previous submission month without counting it as
+  // another submission or changing the required-work denominator.
+  if(input.homeworkGradeRows!==undefined)for(const grade of gradeRows){
+    const existing=homeworkRows.find(row=>String(row.assignment.id)===grade.assignmentId);
+    if(existing?.submission)continue;
+    if(existing){existing.submission=grade;existing.gradeOnly=true;existing.status='graded_activity';}
+    else homeworkRows.push({assignment:{id:grade.assignmentId,title:'واجب محفوظ',activityOnly:true},submission:grade,required:false,late:false,gradeOnly:true,status:'graded_activity'});
+  }
   const progress=input.lectureProgress||[],materials=input.lectureMaterials||[],progressByLecture=new Map(progress.map(row=>[String(row.lectureId||row.id||''),row])),materialIds=new Set(materials.map(row=>String(row.id||'')));
   const lectureRows=[...materials.map(material=>{const progressRow=progressByLecture.get(String(material.id))||null;return {material,progress:progressRow,viewed:Boolean(progressRow&&(progressRow.viewed===true||Number(progressRow.percent)>0)),completed:Boolean(progressRow&&(progressRow.completionVerified===true||progressRow.completionEvidence==='assessment'))};}),...progress.filter(row=>!materialIds.has(String(row.lectureId||row.id||''))).map(progressRow=>({material:null,progress:progressRow,viewed:progressRow.viewed===true||Number(progressRow.percent)>0,completed:progressRow.completionVerified===true||progressRow.completionEvidence==='assessment'}))];
   const opened=lectureRows.filter(row=>row.viewed).length,verified=lectureRows.filter(row=>row.completed).length;
@@ -182,21 +214,23 @@ function calculateMonthlyReport(input={}){
   if(materials.length&&opened<materials.length){concerns.push(`${materials.length-opened} محاضرة متاحة لم تُفتح`);recommendations.push('تابع المحاضرات المتاحة بصورة أكثر انتظامًا.');}
   const warnings=[];if(!entitlementKnown)warnings.push('سجل المواعيد الفعلية غير مكتمل؛ عدد الحصص المستحقة ونسبة الحضور غير مؤكدين.');if(unrecorded)warnings.push(`${unrecorded} حصة بلا حالة حضور؛ لم تُحوّل إلى غياب.`);
   if(opened)warnings.push('فتح المحاضرة أو تقدم المشغّل لا يثبت إكمالها أو فهمها.');
-  const activityCount=attendance.length+submittedHw.length+rows.length+recitations.length+opened;
+  const submittedIds=new Set(submittedHw.map(row=>String(row.assignment.id)));
+  const gradeOnlyCount=gradeRows.filter(row=>!submittedIds.has(assignmentIdentity(row))).length;
+  const activityCount=attendance.length+submittedHw.length+gradeOnlyCount+rows.length+recitations.length+opened;
   const payment=input.payment;
   const summaryNote=attendancePct!==null&&attendancePct<70?'يحتاج الطالب إلى تحسين انتظام الحضور، لأن الغياب يؤثر على تقدمه.':missingHw.length&&gradeAvg!==null&&gradeAvg>=75?'نتائج الطالب في الامتحانات جيدة، لكنه يحتاج إلى انتظام أكبر في تسليم الواجبات.':missingHw.length?'يحتاج الطالب إلى استكمال الواجبات الناقصة والانتظام في التسليم.':materials.length&&opened<materials.length?'يحتاج إلى متابعة المحاضرات بصورة أكثر انتظامًا.':overallScore!==null&&overallScore>=75?'الطالب ملتزم ويحقق مستوى جيدًا ومستقرًا هذا الشهر.':overallScore===null?'البيانات المتاحة هذا الشهر لا تكفي لتقييم مستوى الطالب.':'يحتاج الطالب إلى متابعة المؤشرات الأضعف المسجلة هذا الشهر.';
-  const gradedHomeworkCount=submittedHw.filter(row=>row.submission.percentage!==null).length;
+  const gradedHomeworkCount=gradeRows.length;
   const academicEvidenceCount=scored.length+gradedHomeworkCount;
   const academicEvidenceSufficient=scored.length>=2||(scored.length>=1&&gradedHomeworkCount>=1);
   const sufficientData=academicEvidenceSufficient||(attendancePct!==null&&requiredHw.length>0);
   const monthlyTitle=activityCount&&overallScore!==null&&overallScore<45?'يحتاج تدخل سريع':attendancePct!==null&&attendancePct<60&&denominator>=2?'إنذار غياب':missingHw.length>=2?'متأخر في الواجبات':academicEvidenceSufficient&&overallScore>=90?'متفوق الشهر':academicEvidenceSufficient&&gradeAvg>=90?'مبرمج الشهر':attendancePct>=95&&denominator>=2?'نجم الحضور':homeworkCompletionPct===100&&homeworkGradeAvg>=80?'بطل الواجبات':academicEvidenceSufficient&&overallScore>=80?'المهندس البارع':activityCount&&overallScore!==null&&overallScore>=70?'نجم الالتزام':activityCount?'نجم التطور':'بيانات الشهر غير مكتملة';
   const monthlyTitleTone=/يحتاج|إنذار|متأخر/.test(monthlyTitle)?'negative':monthlyTitle==='بيانات الشهر غير مكتملة'?'neutral':'positive';
-  return {schemaVersion:11,policyVersion:'monthly-v12-scheduled-session-attendance',monthKey,student:{studentCode:String(student.studentCode||student.code||student.id||''),name:student.studentName||student.name||'',grade:student.grade||'',group:student.group||'',academicYear:student.academicYear||''},
+  return {schemaVersion:11,homeworkGradeContractVersion:2,policyVersion:'monthly-v12-scheduled-session-attendance',monthKey,student:{studentCode:String(student.studentCode||student.code||student.id||''),name:student.studentName||student.name||'',grade:student.grade||'',group:student.group||'',academicYear:student.academicYear||''},
     overallScore,baseOverallScore,motivationBonus,level:levelLabel(overallScore),monthlyTitle,monthlyTitleTone,academicScore,academicLevel:levelLabel(academicScore),academicEvidenceCount,academicEvidenceSufficient,commitmentScore,commitmentLevel:commitmentLabel(commitmentScore),activityCount,sufficientData,
     comparisonBasis:[gradeAvg!==null,homeworkGradeAvg!==null,attendancePct!==null,homeworkCompletionPct!==null,onTimePct!==null].join(','),
     attendance:{total:attendance.length,required:entitlementKnown?sessions.length:null,entitlementKnown,present,late,absent,excused,unrecorded,percentage:attendancePct,rows:attendance,consecutiveAbsenceWarning:consecutiveAbsenceWarning(attendance)},
     results:{count:rows.length,gradedCount:scored.length,gradedExams:scored.length,average:gradeAvg,examAverage:gradeAvg,rows,requiredExams:required,availableExams:available,startedExams:started,submittedExams:submitted,attendedExams:submitted,missedExams:missed,absentExams:missed,pendingReview:awaiting,retakePolicy:'أحدث محاولة؛ إن كانت تنتظر التصحيح تُستبعد من المتوسط حتى اعتمادها.'},
-    homework:{required:requiredHw.length,submitted:submittedRequiredHw.length,activitySubmitted:submittedHw.length,submittedRequired:submittedRequiredHw.length,missing:missingHw.length,missingAssignments:requiredHw.length-submittedRequiredHw.length,available:requiredHw.filter(row=>row.status==='available').length,graded:submittedHw.filter(row=>row.submission.percentage!==null).length,late:lateHw.length,completionPercentage:homeworkCompletionPct,scorePercentage:homeworkGradeAvg,averageGrade:homeworkGradeAvg,onTimePercentage:onTimePct,rows:homeworkRows,classProgress},
+    homework:{required:requiredHw.length,submitted:submittedRequiredHw.length,activitySubmitted:submittedHw.length,submittedRequired:submittedRequiredHw.length,missing:missingHw.length,missingAssignments:requiredHw.length-submittedRequiredHw.length,available:requiredHw.filter(row=>row.status==='available').length,graded:gradeRows.length,late:lateHw.length,completionPercentage:homeworkCompletionPct,scorePercentage:homeworkGradeAvg,averageGrade:homeworkGradeAvg,onTimePercentage:onTimePct,rows:homeworkRows,gradeRows,classProgress},
     practical:{count:recitations.length,completed:completedPractical,percentage:null,rows:recitations},study:{lecturesAvailable:lectureRows.length,lecturesOpened:opened,lecturesCompleted:verified,lectureCompletionPercentage:lectureCompletionPct,rows:lectureRows},
     payment:payment?{status:payment.status,expectedAmount:payment.expectedAmount,paidAmount:payment.paidAmount,remainingAmount:payment.remainingAmount}:null,motivation,
     strengths,concerns,recommendations,warnings,summaryNote,teacherNotes:String(input.teacherNotes||'')};
@@ -208,4 +242,4 @@ function attachTrend(current,previous){
   const titlePatch=delta<=-10&&current.overallScore<70?{monthlyTitle:'تراجع ملحوظ',monthlyTitleTone:'negative'}:{};
   return {...current,...titlePatch,trend:{status,delta,previousScore:previous.overallScore,label:status==='stable'?'النتائج مستقرة في حدود 4 نقاط':`${delta>0?'ارتفع':'انخفض'} التقييم ${Math.abs(delta)} نقطة مئوية عن الشهر السابق`}};
 }
-module.exports={calculateMonthlyReport,attachTrend,levelLabel,commitmentLabel,normalizedAttendanceRows,consecutiveAbsenceWarning,dateKey,rowMatchesMonth,membershipAt,entitledSessions,actualSessionsForStudent,scorePercent};
+module.exports={calculateMonthlyReport,attachTrend,levelLabel,commitmentLabel,normalizedAttendanceRows,consecutiveAbsenceWarning,dateKey,rowMatchesMonth,membershipAt,entitledSessions,actualSessionsForStudent,scorePercent,homeworkRowsForPeriod};

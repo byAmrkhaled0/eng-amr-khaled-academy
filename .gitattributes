@@ -1,0 +1,130 @@
+# Preserve the V72 build inputs across Git checkout platforms.
+# Mixed line endings are retained verbatim.
+/404.html text eol=crlf
+/about.html -text whitespace=cr-at-eol
+/assets/account-admin.js text eol=lf
+/assets/account-domain.js text eol=lf
+/assets/account-platform.js text eol=crlf
+/assets/admin-assessment-picker.js text eol=lf
+/assets/admin-assessment-preview.js text eol=lf
+/assets/admin-entry.js -text whitespace=cr-at-eol
+/assets/admin-preload.js text eol=lf
+/assets/admin-roster-state.js text eol=lf
+/assets/admin-welcome-illustration-v1.svg text eol=lf
+/assets/admin.js -text whitespace=cr-at-eol
+/assets/amr-khaled-home.webp -text
+/assets/amr-khaled-portfolio-logo.webp -text
+/assets/amr-khaled-profile.jpeg -text
+/assets/amr-khaled-profile.webp -text
+/assets/app.js text eol=crlf
+/assets/assessment-code-editor.css text eol=lf
+/assets/assessment-code-editor.js text eol=lf
+/assets/certificates/iti-ai-ml.jpg -text
+/assets/certificates/kaggle-computer-vision.jpg -text
+/assets/certificates/kaggle-intro-deep-learning.jpg -text
+/assets/certificates/nvidia-deep-learning.jpg -text
+/assets/curriculum-admin.js text eol=crlf
+/assets/curriculum-student.js text eol=crlf
+/assets/education-tracks-reference-v2.webp -text
+/assets/education-tracks-reference-v3.webp -text
+/assets/eng-amr-khaled-about.webp -text
+/assets/eng-amr-khaled-suit-cutout.webp -text
+/assets/firebase-config.js text eol=lf
+/assets/firebase-sync.js -text whitespace=cr-at-eol
+/assets/fonts/OFL-Cairo.txt text eol=lf
+/assets/fonts/cairo-arabic-variable.woff2 -text
+/assets/fonts/cairo-latin-variable.woff2 -text
+/assets/home-icons/bar-chart.svg text eol=crlf
+/assets/home-icons/book-open.svg text eol=crlf
+/assets/home-icons/brain.svg text eol=crlf
+/assets/home-icons/briefcase.svg text eol=crlf
+/assets/home-icons/code.svg text eol=crlf
+/assets/home-icons/cpu.svg text eol=crlf
+/assets/home-icons/settings.svg text eol=crlf
+/assets/home-icons/shield.svg text eol=crlf
+/assets/home-icons/star.svg text eol=crlf
+/assets/home-icons/user-check.svg text eol=crlf
+/assets/learning-progress.js text eol=lf
+/assets/lesson-summary-ui.js -text whitespace=cr-at-eol
+/assets/lesson-summary.css -text whitespace=cr-at-eol
+/assets/login-critical.css text eol=lf
+/assets/mobile-icons/booking.svg text eol=lf
+/assets/mobile-icons/home.svg text eol=lf
+/assets/mobile-icons/leaders.svg text eol=lf
+/assets/mobile-icons/more.svg text eol=lf
+/assets/mobile-icons/paths.svg text eol=lf
+/assets/offline-attendance.js -text whitespace=cr-at-eol
+/assets/parent-learning-visual-v1.webp -text
+/assets/portal-entry.js text eol=lf
+/assets/portal-experience.css -text whitespace=cr-at-eol
+/assets/portal-results.js text eol=lf
+/assets/practical.js text eol=lf
+/assets/public-experience.css text eol=crlf
+/assets/public-redesign.css text eol=lf
+/assets/pwa-icon-192.png -text
+/assets/pwa-icon-512.png -text
+/assets/pwa-icon-apple-touch.png -text
+/assets/pwa-icon-maskable-512.png -text
+/assets/pwa-install.js text eol=lf
+/assets/site-media-admin.js text eol=lf
+/assets/site-media.js text eol=lf
+/assets/site.css text eol=crlf
+/assets/student-grade-records.js text eol=lf
+/assets/student-laptop-hero-v2.webp -text
+/assets/student-learning-visual-v1.webp -text
+/assets/teacher-login-premium.css text eol=lf
+/assets/teacher-pwa-icon-192.png -text
+/assets/teacher-pwa-icon-512.png -text
+/assets/teacher-pwa-icon-apple-touch.png -text
+/assets/teacher-pwa-icon-maskable-512.png -text
+/assets/techno-assistant-mark.svg text eol=lf
+/assets/techno-assistant.svg text eol=lf
+/assets/technominds-logo.png -text
+/assets/technominds-logo.webp -text
+/assets/theme-init.js text eol=lf
+/assets/track-photos/ai.webp -text
+/assets/track-photos/electronics.webp -text
+/assets/track-photos/programming.webp -text
+/assets/track-photos/robotics.webp -text
+/assets/v53-upgrades.js text eol=crlf
+/assets/v55-admin.js text eol=lf
+/assets/v55.css text eol=lf
+/assets/v56-fixes.js text eol=lf
+/assets/v56.css text eol=lf
+/assets/v60-admin-workflow.js text eol=crlf
+/assets/v60-payments.js text eol=lf
+/assets/v60-technominds.css text eol=lf
+/assets/v61-design.css text eol=lf
+/assets/v63-admin-experience.js text eol=lf
+/assets/v638-admin-recovery.js text eol=lf
+/assets/v64-admin-operations.js text eol=lf
+/assets/v65-enhancements.js text eol=lf
+/assets/v65-redesign.css text eol=lf
+/assets/v67-learning-hub.css text eol=crlf
+/assets/v674-admin.css text eol=crlf
+/assets/vendor/LICENSE-html5-qrcode.txt text eol=lf
+/assets/vendor/LICENSE-xlsx.txt text eol=lf
+/assets/vendor/html5-qrcode-2.3.8.min.js text eol=lf
+/assets/vendor/xlsx-0.18.5.full.min.js text eol=lf
+/exams.html text eol=crlf
+/functions/lib/account-domain.js text eol=lf
+/functions/lib/portal-results.js text eol=lf
+/index.html text eol=crlf
+/learning-path.html -text whitespace=cr-at-eol
+/llms.txt text eol=lf
+/materials.html text eol=crlf
+/offline.html text eol=crlf
+/parent.html text eol=crlf
+/practical.html -text whitespace=cr-at-eol
+/privacy.html text eol=crlf
+/questions.html text eol=crlf
+/reviews.html text eol=crlf
+/robots.txt text eol=lf
+/service-worker.js -text whitespace=cr-at-eol
+/site-manifest.json text eol=crlf
+/sitemap.xml text eol=lf
+/student.html -text whitespace=cr-at-eol
+/teacher-login.html text eol=crlf
+/teacher-manifest.json text eol=crlf
+/terms.html text eol=crlf
+/theory-lectures.html text eol=crlf

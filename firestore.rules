@@ -29,8 +29,18 @@ service cloud.firestore {
     }
 
     // Only the small public settings document can be read without login.
-    match /settings/platform { allow read: if true; allow write: if isTeacher(); }
-    match /settings/{docId} { allow read, write: if isTeacher(); }
+    function pricingUnchanged() {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(['coursePrices','coursePriceModes']);
+    }
+    match /settings/platform {
+      allow read: if true;
+      // Pricing is initialized and changed only by the validated callable.
+      allow create: if isTeacher() && !request.resource.data.keys().hasAny(['coursePrices','coursePriceModes']);
+      allow update: if isTeacher() && pricingUnchanged();
+      allow delete: if false;
+    }
+    // Matching rules are ORed. Exclude platform here as well.
+    match /settings/{docId} { allow read, write: if docId != 'platform' && isTeacher(); }
 
     match /students/{studentCode} {
       allow read: if isStaff();

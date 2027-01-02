@@ -1,6 +1,13 @@
 /* Teacher login stays small; admin scripts load only after a verified staff profile. */
 (function(){
   'use strict';
+  const themeButton=document.getElementById('loginThemeToggle');
+  themeButton?.addEventListener('click',()=>{
+    const theme=document.documentElement.dataset.theme==='dark'?'light':'dark';
+    document.documentElement.dataset.theme=theme;
+    try{localStorage.setItem('theme',theme);}catch(_){}
+    themeButton.setAttribute('aria-label',theme==='dark'?'الوضع الفاتح':'الوضع الداكن');
+  });
   const form=document.getElementById('loginForm');
   if(!form)return;
   const resetButton=document.getElementById('adminPasswordReset');
@@ -58,10 +65,12 @@
   };
   const openWorkspace=profile=>{
     if(opening)return opening;
+    // Public asset hint only; every workspace still requires live authorization.
+    if(profile?.allowed&&profile.uid===window.MFCloud?.auth?.currentUser?.uid){try{localStorage.setItem('tm-admin-public-assets-v1','1');}catch(_){}}
     opening=(async()=>{
       busy(true);notify('جاري تجهيز لوحة الإدارة…');
       const preparedShell=profile.allowed&&profile.uid===window.MFCloud?.auth?.currentUser?.uid
-        ? window.MFCloud.prepareStaffShell?.()
+        ? window.MFCloud.prepareStaffShell?.(profile)
         : undefined;
       await loadBundles();
       await window.__tmAdminBootstrapStart(profile,preparedShell);
@@ -108,6 +117,7 @@
       // Existing offline roster and expiring staff profile remain the only
       // way to open offline attendance without a live Auth session.
       if(!user){
+        if(navigator.onLine!==false){try{localStorage.removeItem('tm-admin-public-assets-v1');}catch(_){}}
         if(navigator.onLine===false){await restoreOffline();return;}
         if(document.querySelector('.admin-page')){localStorage.removeItem('tm-offline-staff-profile-v1');sessionStorage.removeItem('technominds_academy_v60_data');document.getElementById('adminRoot').textContent='انتهت جلسة الإدارة. سجّل الدخول مرة أخرى.';location.reload();}
         return;

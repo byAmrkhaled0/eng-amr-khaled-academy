@@ -25,7 +25,7 @@ test('production script order keeps paper exam creation in the active admin rend
     TMResults:{isExamGradePending(){return false;}},console,setTimeout};
   context.window=context;
   vm.createContext(context);require('./testing/render-actions')(context);
-  for(const script of ['assets/admin.js','assets/v60-admin-workflow.js']){
+  for(const script of ['assets/admin-roster-state.js','assets/admin.js','assets/v60-admin-workflow.js']){
     vm.runInContext(fs.readFileSync(path.join(__dirname,'..',script),'utf8'),context,{filename:script});
   }
   vm.runInContext("adminData.exams=[]; adminData.settings={}; adminWorkspaceContext=()=>({academicYear:'2026/2027',term:'الترم الأول'}); examGradeRows=()=>[];",context);

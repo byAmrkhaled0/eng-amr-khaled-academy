@@ -3,7 +3,11 @@ const {test}=require('node:test'),assert=require('node:assert/strict');
 const {fixture}=require('./exam-recovery-v7007.test');
 test('real Firestore transaction retry: simultaneous starts, saves/submits, isolated history and exact result count', {skip:!process.env.FIRESTORE_EMULATOR_HOST},async()=>{
  assert.match(process.env.FIRESTORE_EMULATOR_HOST,/^127\.0\.0\.1:/);
- const admin=require('firebase-admin/app'),firestore=require('firebase-admin/firestore');const app=admin.initializeApp({projectId:'demo-technominds-exam-hotfix'});const db=firestore.getFirestore(app);
+ // This suite uses its own demo project, outside the default runner's reset.
+ const reset=await fetch('http://'+process.env.FIRESTORE_EMULATOR_HOST+'/emulator/v1/projects/demo-technominds-exam-hotfix/databases/(default)/documents',{method:'DELETE'});
+ if(!reset.ok)throw new Error('Could not reset disposable exam emulator project');
+
+ const localRequire=require('node:module').createRequire(require.resolve('../functions/package.json')),admin=localRequire('firebase-admin/app'),firestore=localRequire('firebase-admin/firestore');const app=admin.initializeApp({projectId:'demo-technominds-exam-hotfix'});const db=firestore.getFirestore(app);
  const f=fixture();f.ctx.db={collection:db.collection.bind(db),runTransaction:fn=>db.runTransaction(async tx=>await fn(tx))};f.ctx.Timestamp=firestore.Timestamp;f.ctx.FieldValue=firestore.FieldValue;
  await db.doc('exams/e').set({duration:1,active:true,title:'Exam'});
  const [a,b]=await Promise.all([f.call('startExam'),f.call('startExam')]);assert.equal(a.sessionId,b.sessionId);
