@@ -44,9 +44,19 @@ test('six critical sections preserve accepted action, form, route and field cont
    const kind=section==='exams'?'exam':section==='assignments'?'homework':null;
    const additions=section==='exams'?{
     actions:['onchange:updateExamTargetMode','oninput:filterExamStudentPicker','onclick:document.querySelectorAll'],
-    fields:[['INPUT','','','checkbox'],['INPUT','examStudentSearch','','search'],['SELECT','','targetingMode','select-one']].map(row=>JSON.stringify(row))
+    // The exam list adds a search input and two unnamed filter selects.
+    // Inventory entries are sets of control contracts, so the selects share
+    // the existing unnamed select contract.
+    fields:[['INPUT','','','checkbox'],['INPUT','examStudentSearch','','search'],['INPUT','','','search'],['SELECT','','','select-one'],['SELECT','','targetingMode','select-one']].map(row=>JSON.stringify(row))
+   }:section==='assignments'?{
+    // The searchable picker supplements the original controls. Its filter
+    // behavior is covered by admin-upgrade.test.js.
+    actions:[],fields:[['INPUT','','','search'],['SELECT','','','select-one'],
+      ['INPUT','','fileMaxScore','number'],['INPUT','','teacherAttachment','file'],
+      ['SELECT','homeworkSubmissionMode','submissionMode','select-one']].map(row=>JSON.stringify(row))
    }:{actions:[],fields:[]};
-   const accepted=kind?{...inventory,actions:[...new Set([...inventory.actions,...additions.actions])].sort(),fields:[...new Set([...inventory.fields,JSON.stringify(['TEXTAREA',`bulkQuestions-${kind}`,'','textarea']),...additions.fields])].sort()}:inventory;
+   const paymentInventory=section==='payments'?{...inventory,fields:[...new Set([...inventory.fields,JSON.stringify(['INPUT','','','checkbox'])])].sort()}:inventory;
+   const accepted=kind?{...inventory,actions:[...new Set([...inventory.actions,...additions.actions])].sort(),fields:[...new Set([...inventory.fields,JSON.stringify(['TEXTAREA',`bulkQuestions-${kind}`,'','textarea']),...additions.fields])].sort()}:paymentInventory;
    assert.deepEqual(adminControlInventory(ui.document),accepted,section);
   }
  }finally{ui.close();}

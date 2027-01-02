@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none" role="img" aria-label="Techno Minds Assistant">
+  <defs>
+    <linearGradient id="shell" x1="20" y1="15" x2="102" y2="111" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#8FF5FF"/><stop offset=".24" stop-color="#20C6ED"/><stop offset=".58" stop-color="#087DBE"/><stop offset="1" stop-color="#063D77"/>
+    </linearGradient>
+    <linearGradient id="glass" x1="37" y1="19" x2="88" y2="63" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#1C648D"/><stop offset=".45" stop-color="#0C3154"/><stop offset="1" stop-color="#061A33"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="45" y1="72" x2="81" y2="93" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFF0B1"/><stop offset="1" stop-color="#F0A139"/>
+    </linearGradient>
+    <radialGradient id="lens"><stop stop-color="#FFE2E9"/><stop offset=".35" stop-color="#FF5876"/><stop offset="1" stop-color="#C41E49"/></radialGradient>
+  </defs>
+  <ellipse cx="64" cy="121" rx="30" ry="4" fill="#071E3B" opacity=".3"/>
+  <path d="M63 12V6" stroke="#69E9FF" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="63" cy="5" r="4" fill="url(#lens)" stroke="#143A61" stroke-width="1.5"/>
+  <path d="M32 30h-7c-6 0-10 5-10 12v8c0 7 4 12 10 12h7m64-32h7c6 0 10 5 10 12v8c0 7-4 12-10 12h-7" fill="#103E66" stroke="#25C9ED" stroke-width="3"/>
+  <path d="M39 19c6-7 15-11 25-11 19 0 32 13 32 32v7c0 13-9 22-22 24l-28-4c-9-3-14-10-14-20V37c0-8 2-13 7-18Z" fill="url(#shell)" stroke="#073B69" stroke-width="2.5"/>
+  <path d="M42 23c5-6 12-9 22-9 15 0 26 11 26 26v7c0 10-7 17-18 19l-25-4c-7-2-10-8-10-16v-9c0-6 1-10 5-14Z" fill="url(#glass)" stroke="#64E6FF" stroke-width="2"/>
+  <path d="M42 28c5-7 12-11 22-12" stroke="#C4FAFF" stroke-width="2" stroke-linecap="round" opacity=".7"/>
+  <path d="M47 40c3-4 8-4 11 0m12 0c3-4 8-4 11 0" stroke="#62EDFF" stroke-width="4" stroke-linecap="round"/>
+  <path d="M56 51c5 5 12 5 17 0" stroke="#59D7EF" stroke-width="2.5" stroke-linecap="round"/>
+  <circle cx="94" cy="35" r="7" fill="#0A345A" stroke="#69E6F7" stroke-width="2"/>
+  <circle cx="94" cy="35" r="4" fill="url(#lens)"/>
+  <path d="M50 68 43 77l-4 27c-1 9 5 15 15 16h20c10-1 16-7 15-16l-4-27-7-9" fill="url(#shell)" stroke="#08365D" stroke-width="3" stroke-linejoin="round"/>
+  <path d="m45 79-11 5-7 18m55-23 12 5 7 18" stroke="#075582" stroke-width="10" stroke-linecap="round"/>
+  <path d="m45 77-11 5-7 18m55-23 12 5 7 18" stroke="url(#shell)" stroke-width="7" stroke-linecap="round"/>
+  <path d="m25 100-3 6m81-6 3 6" stroke="#FF4265" stroke-width="5" stroke-linecap="round"/>
+  <path d="m47 74 17 7 17-7 3 10-20 12-20-12Z" fill="#B6F5FF" stroke="#087CB7" stroke-width="2"/>
+  <path d="M64 81v14" stroke="#087CB7" stroke-width="2"/>
+  <path d="m55 99-3 10h24l-3-10Z" fill="url(#glass)" stroke="#42D9EE" stroke-width="2"/>
+  <circle cx="64" cy="85" r="3" fill="url(#lens)"/>
+  <path d="M51 116h9m9 0h9" stroke="url(#gold)" stroke-width="4" stroke-linecap="round"/>
+</svg>

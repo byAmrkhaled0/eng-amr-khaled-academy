@@ -15,13 +15,18 @@ test('student-scoped grade pages include more than 300 homework records and dedu
  const unified=results.normalizeUnifiedResults({homeworks:records.homeworks,grades:records.grades,examAttempts:records.attempts});assert.equal(unified.length,621);assert.equal(unified.find(row=>row.activityId==='grade-assignment-620').score,10);
 });
 test('actual homework correction and grade revision reach the student profile with one academic result',async()=>{
+ // Reviews belong to the review month. Keep this correction fixture in that
+ // month so the assertion does not depend on the calendar date of the run.
+ const today=new Date(),parts=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Cairo',year:'numeric',month:'2-digit'}).formatToParts(today).map(p=>[p.type,p.value]));
+ const y=Number(parts.year),m=Number(parts.month),academicYear=m>=7?`${y}/${y+1}`:`${y-1}/${y}`;
+ const month=['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'][m-1];
  await db.doc('users/'+auth.uid).set({role:'admin',active:true});const studentCode='GRADECORRECT01';
- await db.doc('students/'+studentCode).set({studentCode,studentName:'اختبار التصحيح',active:true,grade:'أساسيات برمجة',academicYear:'2026/2027'});
- await db.doc('homework_submissions/grade-correction').set({studentCode,assignmentId:'grade-lesson',homeworkTitle:'واجب الشروط',score:null,maxScore:10,needsManualReview:true,answers:[{question:'فسر',answer:'مثال',mark:10}],submittedAt:'2026-09-13',attemptNumber:1});
- const before=await call('getStudentAdminProfile',{studentCode,academicYear:'2026/2027',month:'سبتمبر'});const pending=before.homeworks.find(row=>row.assignment.id==='grade-lesson').submission;assert.equal(pending.score,null);
+ await db.doc('students/'+studentCode).set({studentCode,studentName:'اختبار التصحيح',active:true,grade:'أساسيات برمجة',academicYear});
+ await db.doc('homework_submissions/grade-correction').set({studentCode,assignmentId:'grade-lesson',homeworkTitle:'واجب الشروط',score:null,maxScore:10,needsManualReview:true,answers:[{question:'فسر',answer:'مثال',mark:10}],submittedAt:today.toISOString(),attemptNumber:1});
+ const before=await call('getStudentAdminProfile',{studentCode,academicYear,month});const pending=before.homeworks.find(row=>row.assignment.id==='grade-lesson').submission;assert.equal(pending.score,null);
  await call('reviewHomeworkSubmission',{submissionId:'grade-correction',awarded:{0:8}});
- const first=await call('getStudentAdminProfile',{studentCode,academicYear:'2026/2027',month:'سبتمبر'});assert.equal(first.homeworks.filter(row=>row.assignment.id==='grade-lesson').length,1);assert.equal(first.homeworks.find(row=>row.assignment.id==='grade-lesson').submission.percentage,80);
+ const first=await call('getStudentAdminProfile',{studentCode,academicYear,month});assert.equal(first.homeworks.filter(row=>row.assignment.id==='grade-lesson').length,1);assert.equal(first.homeworks.find(row=>row.assignment.id==='grade-lesson').submission.percentage,80);
  await call('reviewHomeworkSubmission',{submissionId:'grade-correction',awarded:{0:10}});
- const updated=await call('getStudentAdminProfile',{studentCode,academicYear:'2026/2027',month:'سبتمبر'});assert.equal(updated.homeworks.filter(row=>row.assignment.id==='grade-lesson').length,1);assert.equal(updated.homeworks.find(row=>row.assignment.id==='grade-lesson').submission.percentage,100);
+ const updated=await call('getStudentAdminProfile',{studentCode,academicYear,month});assert.equal(updated.homeworks.filter(row=>row.assignment.id==='grade-lesson').length,1);assert.equal(updated.homeworks.find(row=>row.assignment.id==='grade-lesson').submission.percentage,100);
  const history=await db.collection('homework_review_history').where('submissionId','==','grade-correction').get();assert.equal(history.size,2);assert(history.docs.some(doc=>doc.data().oldGrade===null));
 });

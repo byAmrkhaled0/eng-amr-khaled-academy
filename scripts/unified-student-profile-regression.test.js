@@ -5,10 +5,11 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
 const vm=require('node:vm');
-const {calculateMonthlyReport,rowMatchesMonth,actualSessionsForStudent}=require('../functions/lib/monthly-report');
+const {calculateMonthlyReport,rowMatchesMonth,actualSessionsForStudent,homeworkRowsForPeriod}=require('../functions/lib/monthly-report');
 const {configuredScheduleDays}=require('../functions/lib/attendance-domain');
 const {normalizeUnifiedResults}=require('../functions/lib/portal-results');
 
+const paymentContracts={...require('../functions/lib/payment-period'),...require('../functions/payment-domain'),...require('../functions/lib/course-pricing'),...require('../functions/lib/academic-targeting'),cairoDateKey:()=> '2026-10-01'};
 const root=path.join(__dirname,'..');
 const read=file=>fs.readFileSync(path.join(root,file),'utf8');
 
@@ -85,7 +86,7 @@ test('admin dashboard, leaderboard, portal and report use the server attendance 
   assert.match(app,/summary=monthlyReport\?\.monthKey===key\?monthlyReport\.attendance:null/);
 });
 
-test('monthly report attributes assessments to submission month and payment to billing period',()=>{
+test('monthly report attributes completion to submission month and payment to billing period',()=>{
   const backend=read('functions/index.js');
   const code=backend.slice(backend.indexOf('function monthlyReportInput('),backend.indexOf('async function buildStudentMonthlyReport('));
   const dateKey=value=>value?String(value).slice(0,10):'';
@@ -93,7 +94,7 @@ test('monthly report attributes assessments to submission month and payment to b
     for(const field of [...fields,'date','submittedAt','createdAt','updatedAt'])if(row[field])return dateKey(row[field]).slice(0,7);
     return '';
   };
-  const context={rowMatchesMonth,reportMonthForRow,reportPreviousMonthKey:()=> '2026-08',
+  const context={...paymentContracts,rowMatchesMonth,reportMonthForRow,homeworkRowsForPeriod,cairoDateKey:v=>v?String(v).slice(0,10):'2026-10-01',reportPreviousMonthKey:()=> '2026-08',
     periodFromMonthKey:()=>({academicYear:'2026/2027',monthName:'سبتمبر'}),
     leaderboardPeriod:()=>({monthKey:'2026-09'}),reportPublicRows:rows=>rows,
     money:Number,paymentStatus:()=> 'paid',text:String,reportIso:String};
@@ -102,7 +103,7 @@ test('monthly report attributes assessments to submission month and payment to b
   const source={attendance:[],grades:[{id:'manual',date:'2026-08-20',reviewedAt:'2026-09-03'}],
     examAttempts:[{id:'exam',startedAt:'2026-08-30',submittedAt:'2026-08-31',reviewedAt:'2026-09-04'}],
     homeworks:[{id:'hw',assignmentId:'old-hw',submittedAt:'2026-08-31',gradedAt:'2026-09-05'}],
-    payments:[{id:'pay',academicYear:'2026/2027',month:'سبتمبر',updatedAt:'2026-10-01',expectedAmount:100,paidAmount:100}],
+    payments:[{id:'pay',course:'test-course',academicYear:'2026/2027',month:'سبتمبر',updatedAt:'2026-10-01',expectedAmount:100,paidAmount:100}],
     motivation:[],sessions:[],transfers:[],assignments:[],exams:[],recitations:[],progress:[],materials:[]};
   const august=context.getInput({},source,'2026-08'),september=context.getInput({},source,'2026-09');
   assert.equal(august.grades.length,1);
@@ -124,7 +125,7 @@ test('one historical student has consistent attendance, corrected exam, homework
     for(const field of [...fields,'date','submittedAt','createdAt','updatedAt'])if(row[field])return month(row[field]);
     return '';
   };
-  const context={rowMatchesMonth,reportMonthForRow,reportPreviousMonthKey:()=> '2026-07',
+  const context={...paymentContracts,rowMatchesMonth,reportMonthForRow,homeworkRowsForPeriod,cairoDateKey:v=>v?String(v).slice(0,10):'2026-10-01',reportPreviousMonthKey:()=> '2026-07',
     periodFromMonthKey:key=>({academicYear:'2026/2027',monthName:key==='2026-08'?'أغسطس':'سبتمبر'}),
     leaderboardPeriod:(_year,monthName)=>({monthKey:monthName==='أغسطس'?'2026-08':'2026-09'}),
     reportPublicRows:rows=>rows,money:Number,paymentStatus:()=> 'paid',text:String,reportIso:String};
@@ -139,7 +140,7 @@ test('one historical student has consistent attendance, corrected exam, homework
     examAttempts:[attempt],homeworks:[homework],recitations:[],progress:[],materials:[],
     assignments:[{id:'hw-1',title:'واجب',publishAt:'2026-08-10',dueDate:'2026-08-21',totalScore:10}],
     exams:[{id:'exam-1',title:'امتحان',openAt:'2026-08-19',closeAt:'2026-08-20',totalScore:20,finished:true}],
-    payments:[{id:'pay-1',academicYear:'2026/2027',month:'أغسطس',updatedAt:'2026-09-10',expectedAmount:100,paidAmount:100}],
+    payments:[{id:'pay-1',course:'test-course',academicYear:'2026/2027',month:'أغسطس',updatedAt:'2026-09-10',expectedAmount:100,paidAmount:100}],
     motivation:[{academicYear:'2026/2027',month:'أغسطس',totalPoints:4,transactionCount:2}]};
   const august=calculateMonthlyReport({...context.input(student,source,'2026-08'),now:'2026-09-15'});
   const september=calculateMonthlyReport({...context.input(student,source,'2026-09'),now:'2026-09-15'});
@@ -150,11 +151,13 @@ test('one historical student has consistent attendance, corrected exam, homework
   assert.equal(august.results.rows[0].score,18);
   assert.equal(portal.find(row=>row.type==='exam'&&row.activityId==='exam-1').score,18);
   assert.equal(august.homework.submitted,1);
-  assert.equal(august.homework.averageGrade,90);
+  assert.equal(august.homework.averageGrade,null);
   assert.equal(august.payment.paidAmount,100);
   assert.equal(august.motivation.totalPoints,6);
   assert.equal(september.results.count,0);
   assert.equal(september.homework.submitted,0);
+  assert.equal(september.homework.averageGrade,90);
+  assert.equal(september.homework.graded,1);
   assert.equal(september.payment,null);
   assert.match(backend,/monthlyReport=calculateMonthlyReport\(monthlyReportInput\(found\.data,source,periodKey\)\)/);
   assert.match(backend,/const current=calculateMonthlyReport\(monthlyReportInput\(student,source,monthKey\)\)/);
@@ -169,7 +172,7 @@ test('cached report with the old schema is recomputed',async()=>{
   const contentRef={get:async()=>({data:()=>({version:1})})};
   const db={collection:()=>({doc:()=>ref}),doc:()=>contentRef,runTransaction:async fn=>fn({get:async target=>target.get(),set:()=>{writes++;}})};
   db.collection=()=>({doc:id=>id==='ST-123456'?stateRef:ref});
-  const context={db,cleanDocId:String,normalizeCode:String,FieldValue:{serverTimestamp:()=>null,delete:()=>null},
+  const context={...paymentContracts,db,cleanDocId:String,normalizeCode:String,FieldValue:{serverTimestamp:()=>null,delete:()=>null},
     loadStudentMonthlyReportSource:async()=>{sourceReads++;return {};},monthlyReportInput:()=>({}),
     calculateMonthlyReport:()=>({schemaVersion:11,student:{grade:'أولى'}}),
     reportPreviousMonthKey:()=> '2026-08',reportAvailableMonths:()=>[],attachTrend:current=>current,
@@ -279,7 +282,7 @@ test('homework grades use real submissions and review activity dates',()=>{
   assert.equal(report.homework.graded,1);
   assert.equal(report.homework.averageGrade,93.33);
   const backend=read('functions/index.js');
-  assert.match(backend,/dateFields:\['submittedAt','reviewedAt','gradedAt','updatedAt'\]/);
+  assert.match(backend,/reportRowsForAnyPeriodField\('homework_submissions'[^\n]+dateFields:\['submittedAt','date','createdAt','reviewedAt','gradedAt','updatedAt'\]/);
   assert.match(backend,/actualSessionsForStudent\(student,sessionGroups\.flat\(\),attendance,transfers,groupsBySchedule\)/);
 });
 

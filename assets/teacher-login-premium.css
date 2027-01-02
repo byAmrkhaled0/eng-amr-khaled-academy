@@ -1,0 +1,51 @@
+/* Teacher sign-in only. The existing authentication form and controls stay intact. */
+html { --tl-glow:#d6e9f1; --tl-focus:#007b9e; }
+html[data-theme="dark"] { --tl-glow:#122d40; --tl-focus:#54d2ec; }
+body:has(.login-page) {
+  background:radial-gradient(ellipse at 82% 12%,var(--tl-glow),transparent 46%),var(--login-bg);
+}
+.login-page {
+  width:min(1020px,calc(100% - 48px)); padding:36px 0; align-content:center;
+}
+.login-page .login-identity {
+  min-height:510px; padding:clamp(26px,4vw,48px); gap:26px;
+  background:radial-gradient(ellipse at 0% 0%,#116d8b,transparent 53%),linear-gradient(150deg,#173d5a,#0b2038 80%);
+  border:1px solid #2b5b73; border-radius:22px 0 0 22px;
+}
+.login-page .login-identity .logo { align-items:center; }
+.login-page .login-identity .logo-mark { width:58px; height:58px; }
+.login-page .login-intro h2 { font-size:clamp(2rem,4vw,3rem); line-height:1.45; }
+.login-page .login-intro p { color:#c1d8e7; }
+.login-page .login-capabilities span { background:#ffffff10; border-color:#ffffff29; }
+.login-page .login-card {
+  border-radius:0 22px 22px 0; padding:clamp(26px,4vw,48px);
+  box-shadow:0 18px 55px #0a28441a;
+}
+.login-page .login-card h1 { font-size:clamp(1.65rem,3vw,2.1rem); line-height:1.5; }
+.login-page .login-card .login-description { font-size:.95rem; }
+.login-page .login-card label { font-size:.95rem; font-weight:700; }
+.login-page .login-card input {
+  min-height:50px; border-radius:11px; background:var(--login-card);
+}
+.login-page .login-card input::placeholder { color:var(--login-muted); opacity:1; }
+.login-page .login-card .primary {
+  min-height:50px; border-radius:11px; background:linear-gradient(110deg,#08648a,#087e98); border-color:#087e98;
+}
+.login-page .login-card .ghost { min-height:44px; font-size:.9rem; }
+.login-page .login-card :is(input,button):focus-visible { outline:2px solid var(--tl-focus); outline-offset:3px; }
+.login-page .login-theme-toggle { min-height:40px!important; border-radius:10px; }
+@media(max-width:700px) {
+  .login-page { width:min(440px,calc(100% - 24px)); padding:16px 0; }
+  .login-page .login-identity { min-height:0; padding:18px; gap:10px; border-radius:18px 18px 0 0; }
+  .login-page .login-identity .logo-mark { width:40px; height:40px; }
+  .login-page .login-intro h2 { font-size:1.4rem; line-height:1.55; }
+  .login-page .login-intro h2 br { display:block; }
+  .login-page .login-card { padding:22px 18px; border-radius:0 0 18px 18px; }
+}
+
+/* Keep the sign-in eyebrow readable on both card surfaces. */
+.login-page .login-card > .login-eyebrow { color:#006b8a; }
+html[data-theme="dark"] .login-page .login-card > .login-eyebrow { color:#72d9ef; }
+.login-page .login-card button:disabled {
+  opacity:1; background:#315971; border-color:#315971; color:#fff;
+}

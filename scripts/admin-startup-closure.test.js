@@ -31,3 +31,21 @@ test('the real admin renderer and bootstrap refuse a partially loaded or failed 
   for(const state of ['loading','failed']){dom.window.__tmAdminBundleState=state;dom.run('renderAdmin()');assert.equal(dom.document.querySelector('.admin-page'),null);await assert.rejects(dom.window.__tmAdminBootstrapStart({uid:'fixture-admin',allowed:true}),/غير مكتملة/);}
  }finally{dom.close();}
 });
+
+test('authenticated bootstrap waits for critical data and never renders after identity changes',async()=>{
+ const dom=await createAdminDOM();try{
+  dom.window.MFCloud={auth:{currentUser:{uid:'fixture-admin'}}};
+  dom.run("window.renderCount=0;window.releaseData=null;renderAdmin=()=>{window.renderCount++};reloadFromCloud=()=>new Promise(resolve=>{window.releaseData=resolve});");
+  const pending=dom.window.__tmAdminBootstrapStart({uid:'fixture-admin',allowed:true});
+  assert.equal(dom.window.renderCount,0);
+  dom.window.MFCloud.auth.currentUser={uid:'different-user'};
+  dom.window.releaseData();
+  await assert.rejects(pending,/انتهت جلسة/);
+  assert.equal(dom.window.renderCount,0);
+  dom.window.MFCloud.auth.currentUser={uid:'fixture-admin'};
+  const success=dom.window.__tmAdminBootstrapStart({uid:'fixture-admin',allowed:true});
+  assert.equal(dom.window.renderCount,0);
+  dom.window.releaseData();await success;
+  assert.equal(dom.window.renderCount,1);
+ }finally{dom.close();}
+});

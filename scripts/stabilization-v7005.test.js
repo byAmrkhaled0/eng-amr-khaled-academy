@@ -103,7 +103,8 @@ test('login loads each admin bundle once only after admin claim, and deep link s
   assert.equal(starts,0,'workspace cannot render before the final renderer is installed');
   readyResolve();await new Promise(resolve=>setTimeout(resolve,10));
   assert.equal(starts,1);assert.equal(loaded.length,document.getElementById('adminBundles').content.querySelectorAll('script[src]:not([data-admin-sections])').length);
-  assert.equal(loaded.filter(name=>name==='admin.js').length,1);assert.equal(styleLoads.length,8,'authorized workspace loads each original stylesheet once');
+  assert.equal(loaded.filter(name=>name==='admin.js').length,1);assert.equal(styleLoads.length,9,'authorized workspace loads each stylesheet once');
+  assert.deepEqual([...styleLoads].sort(),[...document.getElementById('adminStyles').content.querySelectorAll('link[rel=stylesheet]')].map(link=>new URL(link.getAttribute('href'),document.baseURI).href).sort());
   await observer({uid:'admin'});assert.equal(starts,1);
   form.email.value='teacher@example.test';document.getElementById('adminPasswordReset').click();await new Promise(resolve=>setTimeout(resolve,0));assert.equal(reset,1);
   dom.window.close();
@@ -143,7 +144,7 @@ test('offline attendance keeps the cached verified staff path after auth refresh
   document.body.appendChild=node=>{if(node.tagName==='SCRIPT'){loads++;if(node.src.includes('v638-admin-recovery'))window.__tmAdminRenderReady=Promise.resolve();queueMicrotask(()=>node.onload?.());return node;}throw Error('unexpected append');};
   window.eval(read('assets/admin-entry.js'));
   await observer({uid:'admin'});
-  assert.equal(loads,document.getElementById('adminBundles').content.querySelectorAll('script[src]:not([data-admin-sections])').length);assert.equal(styles.length,8);
+  assert.equal(loads,document.getElementById('adminBundles').content.querySelectorAll('script[src]:not([data-admin-sections])').length);assert.equal(styles.length,9);
   assert.match(read('assets/admin.js'),/tryOfflineStaffWorkspace\(\)/);
   dom.window.close();
 });

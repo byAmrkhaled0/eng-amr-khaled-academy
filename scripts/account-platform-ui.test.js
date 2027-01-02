@@ -54,7 +54,7 @@ test('general settings saves cannot overwrite the separately versioned track lis
  const source=fs.readFileSync(path.join(root,'assets/firebase-sync.js'),'utf8'),match=source.match(/function generalSettingsForWrite\(settings\)\{[^\n]+\}/);assert(match);
  const context={};require('node:vm').createContext(context);require('node:vm').runInContext(match[0],context);
  const input={teacherPhone:'010',coursePrices:{test:300},learningTracks:[{id:'stale'}],learningTracksVersion:1},out=context.generalSettingsForWrite(input);
- assert.equal(out.teacherPhone,'010');assert.equal(out.coursePrices.test,300);assert(!('learningTracks'in out));assert(!('learningTracksVersion'in out));assert.equal(input.learningTracks[0].id,'stale');
+ assert.equal(out.teacherPhone,'010');assert(!('coursePrices'in out));assert(!('coursePriceModes'in out));assert(!('learningTracks'in out));assert(!('learningTracksVersion'in out));assert.equal(input.coursePrices.test,300);assert.equal(input.learningTracks[0].id,'stale');
  assert(source.includes('settings={...generalSettingsForWrite(data.settings),schemaVersion:54}'));assert(source.includes('platformSettingsDoc.set({...generalSettingsForWrite(settings),schemaVersion:55'));
 });
 

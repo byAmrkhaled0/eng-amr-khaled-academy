@@ -1,5 +1,5 @@
 'use strict';
-const { FieldValue, Timestamp } = require('firebase-admin/firestore');
+const { FieldValue, Timestamp, GeoPoint, DocumentReference } = require('firebase-admin/firestore');
 
 const crypto = require('node:crypto');
 const zlib = require('node:zlib');
@@ -70,9 +70,9 @@ function createBackupService({db,admin,project}) {
 
   const encode = value => {
     if (value instanceof Timestamp) return {__mfType:'timestamp',seconds:value.seconds,nanoseconds:value.nanoseconds};
-    if (value instanceof admin.firestore.GeoPoint) return {__mfType:'geopoint',latitude:value.latitude,longitude:value.longitude};
+    if (value instanceof GeoPoint) return {__mfType:'geopoint',latitude:value.latitude,longitude:value.longitude};
     if (Buffer.isBuffer(value)) return {__mfType:'bytes',base64:value.toString('base64')};
-    if (admin.firestore.DocumentReference && value instanceof admin.firestore.DocumentReference) return {__mfType:'reference',path:value.path};
+    if (DocumentReference && value instanceof DocumentReference) return {__mfType:'reference',path:value.path};
     if (Array.isArray(value)) return value.map(encode);
     if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key,item])=>[key,encode(item)]));
     return value;
@@ -81,7 +81,7 @@ function createBackupService({db,admin,project}) {
     if (Array.isArray(value)) return value.map(decode);
     if (value && typeof value === 'object') {
       if (value.__mfType==='timestamp') return value.iso ? Timestamp.fromDate(new Date(value.iso)) : new Timestamp(value.seconds,value.nanoseconds);
-      if (value.__mfType==='geopoint') return new admin.firestore.GeoPoint(value.latitude,value.longitude);
+      if (value.__mfType==='geopoint') return new GeoPoint(value.latitude,value.longitude);
       if (value.__mfType==='bytes') return Buffer.from(value.base64,'base64');
       if (value.__mfType==='reference') return db.doc(value.path);
       return Object.fromEntries(Object.entries(value).map(([key,item])=>[key,decode(item)]));

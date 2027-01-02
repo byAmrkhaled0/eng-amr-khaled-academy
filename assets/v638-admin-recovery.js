@@ -28,15 +28,13 @@
     const cloud=window.MFCloud;
     if(!cloud?.loadSiteData||recoveryInstalled)return;
     recoveryInstalled=true;
-    const original=cloud.loadSiteData.bind(cloud);
-    cloud.loadSiteData=async options=>{
-      const data=await original(options||{});
+    async function recoverContent(data,collections){
       if(!data)return data;
       try{
-        const [exams,assignments]=await Promise.all([unorderedCollection('exams'),unorderedCollection('assignments')]);
-        data.exams=mergeRows(data.exams,exams);
-        data.assignments=mergeRows(data.assignments,assignments);
-        const hasLegacy=(data.exams||[]).some(exam=>String(exam.text||exam.questionsText||'').trim()&&!isStructuredExam(exam.text||exam.questionsText));
+        const names=['exams','assignments'].filter(name=>collections.includes(name));
+        const rows=await Promise.all(names.map(name=>unorderedCollection(name)));
+        names.forEach((name,index)=>{data[name]=mergeRows(data[name],rows[index]);});
+        const hasLegacy=names.includes('exams')&&(data.exams||[]).some(exam=>String(exam.text||exam.questionsText||'').trim()&&!isStructuredExam(exam.text||exam.questionsText));
         if(hasLegacy&&!sessionStorage.getItem('tm-legacy-exam-repair-v638')){
           try{
             const result=await repairCall({});
@@ -49,7 +47,22 @@
         }
       }catch(error){console.warn('admin-legacy-content-load',error);}
       return data;
+    }
+    const original=cloud.loadSiteData.bind(cloud);
+    cloud.loadSiteData=async (options,preparedShell)=>{
+      const data=await original(options||{},preparedShell);
+      // The shell has no exam/homework content. Recover legacy rows when
+      // their sections are requested, before rendering those sections.
+      if(options?.shell===true)return data;
+      return recoverContent(data,['exams','assignments']);
     };
+    if(cloud.loadStaffContent){
+      const loadContent=cloud.loadStaffContent.bind(cloud);
+      cloud.loadStaffContent=async options=>{
+        const data=await loadContent(options);
+        return recoverContent(data,Array.isArray(options?.collections)?options.collections:['exams','assignments']);
+      };
+    }
   }
 
   window.removeLearningContent=async function(collection,id){

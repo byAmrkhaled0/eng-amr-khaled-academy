@@ -2,6 +2,7 @@
 
 let adminData = typeof loadData === 'function' ? loadData() : {students:[],bookings:[],materials:[],questions:[],exams:[],examAttempts:[],reviews:[],groups:[],assignments:[],studentTransferRequests:[],settings:{}};
 let currentSection = 'overview';
+const adminRosterState=window.TMAdminRoster.createRoster();
 let currentStaff = null;
 let qrScanner = null,qrScanBusy=false,qrLastValue='',qrLastAt=0;
 let attendanceDate = isoDateAdmin();
@@ -26,6 +27,8 @@ function adminLiveSubscription(subscribe,callback){
 let adminRecordsLoadToken = 0;
 let adminRecordsPromise=null,adminRecordsReady=false;
 let adminContentPromise=null,adminContentReady=true;
+const adminContentRequests=window.TMAdminRoster.createRequestPool();
+const adminContentWaiters=new Map();
 const adminContentLoadedCollections=new Set();
 let attendanceCloudDate='',attendanceCloudPending=null,attendanceCloudError=null;
 const attendanceCloudSnapshots=new Map();
@@ -111,7 +114,7 @@ function adminWorkspaceBar(){
 }
 function bindAdminWorkspaceBar(){
   const year=document.getElementById('adminWorkspaceYear'),term=document.getElementById('adminWorkspaceTerm'),month=document.getElementById('adminWorkspaceMonth');
-  const apply=()=>{sessionStorage.setItem('tm-admin-academic-year',year?.value||'');sessionStorage.setItem('tm-admin-term',term?.value||'');sessionStorage.setItem('tm-admin-month',month?.value||'');document.dispatchEvent(new CustomEvent('technominds:admin-context-change',{detail:adminWorkspaceContext()}));renderAdmin();};
+  const apply=()=>{const previous=adminWorkspaceContext();if(!requestAdminEditorLeave()){if(year)year.value=previous.academicYear;if(term)term.value=previous.term;if(month)month.value=previous.month;return;}sessionStorage.setItem('tm-admin-academic-year',year?.value||'');sessionStorage.setItem('tm-admin-term',term?.value||'');sessionStorage.setItem('tm-admin-month',month?.value||'');document.dispatchEvent(new CustomEvent('technominds:admin-context-change',{detail:adminWorkspaceContext()}));renderAdmin();};
   [year,term,month].forEach(element=>element?.addEventListener('change',apply));
 }
 
@@ -152,9 +155,12 @@ async function validOfflinePreparations(uid){
   return (await window.OfflineAttendance?.getPreparations?.().catch(()=>[])||[]).filter(p=>p.ownerUid===uid&&p.preparationId&&p.sessionId&&p.scheduleId&&p.date&&Array.isArray(p.studentCodes)&&Number.isFinite(Date.parse(p.expiresAt))&&Date.parse(p.expiresAt)>Date.now());
 }
 function stopAdminLiveData(){
+  clearTimeout(stopAdminLiveData.groupsIdleTimer);clearTimeout(stopAdminLiveData.studentsIdleTimer);
+  stopAdminLiveData.groupsIdleTimer=stopAdminLiveData.studentsIdleTimer=null;
   for(const stop of [bookingNotificationUnsubscribe,adminGroupsUnsubscribe,adminStudentsUnsubscribe,adminTransferRequestsUnsubscribe,adminHomeworkSubmissionsUnsubscribe,adminExamAttemptsUnsubscribe,adminMotivationUnsubscribe])stop?.();
   bookingNotificationUnsubscribe=adminGroupsUnsubscribe=adminStudentsUnsubscribe=adminTransferRequestsUnsubscribe=adminHomeworkSubmissionsUnsubscribe=adminExamAttemptsUnsubscribe=adminMotivationUnsubscribe=null;
   window.stopMonthlyPaymentListeners?.();adminRecordsLoadToken++;
+  adminContentRequests.invalidate();adminContentWaiters.clear();
 }
 async function cacheOfflineAttendanceRoster(){/* Explicit preparation owns the complete roster; do not overwrite it with the 200-row live page. */}
 window.prepareAttendanceOffline=async function(button){
@@ -196,7 +202,19 @@ async function mergeOfflineAttendanceQueue(){
     if(!existing)student.attendance.push(record);
   }
 }
-async function renderOfflineAttendanceStatus(){const box=document.getElementById('offlineAttendanceStatus');if(!box||!window.OfflineAttendance)return;const counts=await window.OfflineAttendance.counts(currentStaff?.uid).catch(()=>({pending:0,failed:0,total:0,roster:0})),online=navigator.onLine!==false;box.className=`offline-attendance-status ${online?'online':'offline'}`;box.innerHTML=`<div><b>${online?'متصل بالإنترنت':'وضع الحضور دون إنترنت'}</b><small>${counts.roster||0} طالب محفوظ على الهاتف · ${counts.pending} ينتظر المزامنة · ${counts.syncing||0} جارٍ رفعه · ${counts.synced||0} متزامن${counts.failed?` · ${counts.failed} يحتاج مراجعة`:''}</small></div><button class="small-btn" type="button" onclick="prepareAttendanceOffline(this)">تجهيز الحصة أوفلاين</button><button class="small-btn danger" type="button" onclick="finalizeOfflineAttendanceSession(this)">إنهاء الحصة وتسجيل الغياب</button><button class="small-btn" type="button" onclick="syncOfflineAttendanceNow()" ${online&&counts.total?'':'disabled'}>مزامنة الآن</button>`;}
+window.recoverLegacyOfflineAttendance=async function(){
+  const owner=currentStaff?.uid,service=window.OfflineAttendance;
+  if(!owner||!service||navigator.onLine===false)return aToast('يلزم اتصال وحساب صاحب السجل.');
+  const ids=await service.legacyRecoverable(owner);
+  if(!ids.length){await renderOfflineAttendanceStatus();return aToast('لا توجد سجلات مؤهلة للاسترجاع.');}
+  if(!confirm('سيتم تصحيح وقت الغياب المحلي من وقت الحفظ الأصلي وإعادة إرسال '+ids.length+' سجلًا بنفس معرّفات الطلبات. هل تؤكد؟'))return;
+  let restored=0;
+  try{for(const id of ids){await service.recoverLegacyFailed(id,owner);restored++;}}
+  catch(error){aToast(adminActionErrorMessage(error,'تعذر استرجاع بعض السجلات؛ راجع حالة الطابور.'));}
+  await renderOfflineAttendanceStatus();
+  if(restored){aToast('أُعيد '+restored+' سجل للطابور؛ جارٍ طلب تأكيد الخادم.');await syncOfflineAttendanceNow();}
+};
+async function renderOfflineAttendanceStatus(){const box=document.getElementById('offlineAttendanceStatus');if(!box||!window.OfflineAttendance)return;const counts=await window.OfflineAttendance.counts(currentStaff?.uid).catch(()=>({pending:0,failed:0,total:0,roster:0})),online=navigator.onLine!==false,legacy=counts.failed?await window.OfflineAttendance.legacyRecoverable(currentStaff?.uid).catch(()=>[]):[];box.className=`offline-attendance-status ${online?'online':'offline'}`;box.innerHTML=`<div><b>${online?'متصل بالإنترنت':'وضع الحضور دون إنترنت'}</b><small>${counts.roster||0} طالب محفوظ على الهاتف · ${counts.pending} ينتظر المزامنة · ${counts.syncing||0} جارٍ رفعه · ${counts.synced||0} متزامن${counts.failed?` · ${counts.failed} يحتاج مراجعة`:''}</small></div><button class="small-btn" type="button" onclick="prepareAttendanceOffline(this)">تجهيز الحصة أوفلاين</button><button class="small-btn danger" type="button" onclick="finalizeOfflineAttendanceSession(this)">إنهاء الحصة وتسجيل الغياب</button><button class="small-btn" type="button" onclick="syncOfflineAttendanceNow()" ${online&&counts.total?'':'disabled'}>مزامنة الآن</button>${legacy.length?`<button class="small-btn" type="button" onclick="recoverLegacyOfflineAttendance()" ${online?'':'disabled'}>مراجعة واسترجاع ${legacy.length} سجل قديم</button>`: ''}`;}
 window.finalizeOfflineAttendanceSession=async function(button){
   if(window.__adminOfflineMode&&!offlineCapabilityValid())return aToast('انتهت صلاحية الحضور المحضّر؛ اتصل بالإنترنت.');
   if(!window.OfflineAttendance?.finalizeSession||!currentStaff?.uid)return aToast('خدمة الحضور الأوفلاين غير جاهزة.');
@@ -287,7 +305,24 @@ async function loadAdminStudentMetricsBatch(force=false){
   finally{if(adminStudentMetrics.pending===pending)adminStudentMetrics.pending=null;}
 }
 function badgeStatus(v){return v===true||v==='present'||v==='حاضر'||v==='تم الدفع'?'good':v===false||v==='absent'||v==='غائب'||v==='لم يدفع'?'danger':'warn';}
-function content(html){const el=document.getElementById('adminContent'); if(el) el.innerHTML=`<section class="admin-section active">${html}</section>`; hydrateIcons(el||document);window.TMSiteMediaAdmin?.mount();}
+function content(html){
+  const el=document.getElementById('adminContent');
+  // A roster refresh may arrive while the unified profile is loading.
+  // Keep the same host connected after the synchronous section replacement.
+  const profile=currentSection==='students'?el?.querySelector('#unifiedStudentProfile'):null;
+  const keep=profile?.closest('.admin-student-master-detail');
+  const focused=keep&&profile.contains(document.activeElement)?document.activeElement:null;
+  if(el){
+    el.innerHTML=`<section class="admin-section active">${html}</section>`;
+    const master=keep&&el.querySelector('#studentsTableBox');
+    if(master){
+      const layout=document.createElement('div');layout.className='admin-student-master-detail';
+      master.before(layout);layout.append(master,profile);
+      if(focused?.isConnected)focused.focus({preventScroll:true});
+    }
+  }
+  hydrateIcons(el||document);window.TMSiteMediaAdmin?.mount();
+}
 function selectedGrade(){return document.getElementById('attendanceGrade')?.value || sessionStorage.getItem('attGrade') || 'all';}
 function selectedGroup(){return document.getElementById('attendanceGroup')?.value || sessionStorage.getItem('attGroup') || 'all';}
 function filterStudents(grade='all', group='all'){return (adminData.students||[]).map(normalizeStudent).filter(s=>(grade==='all'||adminSameAcademic(s.grade,grade))&&(group==='all'||adminSameAcademic(s.group,group)));}
@@ -300,16 +335,23 @@ async function reloadFromCloud(preparedShell){
   const data = preparedShell
     ? await window.MFCloud.loadSiteData({fast:true,shell:true},preparedShell)
     : await window.MFCloud.loadSiteData({fast:true,shell:true});
-  if(data){ adminData = mergeData(data); saveData(adminData);cacheOfflineStaffProfile();await cacheOfflineAttendanceRoster(); }
+  if(data){
+    const previous=new Map((adminData.students||[]).map(row=>[stCode(row),row]));
+    adminData=mergeData(data);
+    adminData.students=adminData.students.map(row=>adminRosterState.mergeStudentRecord(previous.get(stCode(row)),row));
+    saveData(adminData);cacheOfflineStaffProfile();await cacheOfflineAttendanceRoster();
+  }
   ++adminRecordsLoadToken;adminRecordsReady=false;adminRecordsPromise=null;
+  adminContentRequests.invalidate();adminContentWaiters.clear();
   adminContentReady=false;adminContentPromise=null;adminContentLoadedCollections.clear();
   attendanceCloudDate='';attendanceCloudPending=null;attendanceCloudError=null;attendanceCloudSnapshots.clear();
 }
 
 async function hydrateAdminRecords(token){
   if(!window.MFCloud?.loadStaffRecords)return;
+  const requested=new Map((adminData.students||[]).map(st=>[stCode(st),Object.fromEntries(adminRosterState.academicFields.map(f=>[f,(st[f]||[]).map(row=>({...row}))]))]));
   try{
-    const records=await window.MFCloud.loadStaffRecords((adminData.students||[]).map(st=>stCode(st)));
+    const records=await window.MFCloud.loadStaffRecords([...requested.keys()]);
     if(token!==adminRecordsLoadToken||!records)return;
     const students=(adminData.students||[]).map(student=>({...student,attendance:[],grades:[],homeworks:[],recitations:[],examAttempts:[],gradeRecordsLoaded:true,gradeRecordsError:false}));
     const map=new Map(students.map(student=>[String(student.studentCode||student.code||student.id||'').toUpperCase(),student]));
@@ -329,7 +371,15 @@ async function hydrateAdminRecords(token){
       }
     }
     adminRecordsReady=true;
-    adminData.students=students;adminData.examAttempts=records.attempts||[];adminData.grades=records.grades||[];
+    const loaded=new Map(students.map(st=>[stCode(st),st]));
+    adminData.students=(adminData.students||[]).map(current=>{
+      const code=stCode(current),fresh=loaded.get(code),before=requested.get(code);
+      if(!fresh||!before)return current;
+      const next={...current,gradeRecordsLoaded:true,gradeRecordsError:false};
+      for(const field of adminRosterState.academicFields)next[field]=adminRosterState.reconcileAcademic(current[field]||[],fresh[field]||[],before[field]||[]);
+      return next;
+    });
+    adminData.examAttempts=records.attempts||[];adminData.grades=records.grades||[];
     if(!attendanceCloudSnapshots.size)adminData.studentTransferRequests=records.studentTransferRequests||[];adminAttendanceTransfersLoaded=true;
     saveData(adminData);
     const focused=document.activeElement?.matches?.('input,textarea,select');
@@ -363,6 +413,7 @@ function adminSectionGroupName(id){return adminSectionGroups.find(([,ids])=>ids.
 function adminSectionIcon(id){return adminSections.find(([sectionId])=>sectionId===id)?.[1]||'bar-chart';}
 const adminPrimarySections=['overview','classroom','students','attendance','assignments'];
 const adminLegacySectionAliases={operations:'classroom',classLinks:'theoryLectures'};
+const adminRouteRegistry=window.TMAdminRoster.createRouteRegistry(adminSections,adminLegacySectionAliases);
 function adminNavButtonHtml(id,label){
   const section=adminSections.find(item=>item[0]===id);if(!section)return '';
   const [,icon,name]=section,description=adminSectionDescriptions[id]||'',searchValue=`${label} ${name} ${description}`;
@@ -475,14 +526,58 @@ function updateAdminBookingBadge(){
 let adminRenderVersion=0;
 let adminSectionAction=null;
 let adminSectionNavigationPending=false;
-window.goAdminSection=function(id,onReady){
-  id=adminLegacySectionAliases[id]||id;
+// Own the history entries created by the admin router. A cancelled pop restores
+// the original entry with history.go, keeping both back and forward intact.
+const adminRouteHistory=window.__tmAdminRouteHistory={
+  started:false,index:0,url:'',state:null,restoring:false,
+  start(){
+    if(this.started)return;
+    this.started=true;this.index=Number.isInteger(history.state?.__tmAdminIndex)?history.state.__tmAdminIndex:0;
+    history.replaceState({...history.state,__tmAdminIndex:this.index},'',location.href);
+    this.url=location.href;this.state=history.state;
+  },
+  push(id,url){
+    this.start();const index=this.index+1,state={adminSection:id,__tmAdminIndex:index};
+    history.pushState(state,'',url);this.index=index;this.url=location.href;this.state=state;
+  },
+  restore(){
+    this.start();
+    if(this.restoring){
+      if(location.href===this.url)this.restoring=false;
+      return;
+    }
+    if(location.href===this.url)return;
+    const next=history.state?.__tmAdminIndex,previous=this.index;
+    const hadEditor=window.TMAssessmentEditorGuard?.active();
+    if(!requestAdminEditorLeave()){
+      if(Number.isInteger(next)&&next!==previous){
+        this.restoring=true;history.go(previous-next);
+      }else{
+        history.replaceState(this.state,'',this.url);
+      }
+      return;
+    }
+    this.index=Number.isInteger(next)?next:previous;
+    if(!Number.isInteger(next))history.replaceState({...history.state,__tmAdminIndex:this.index},'',location.href);
+    this.url=location.href;this.state=history.state;
+    const id=adminRouteRegistry.resolve(location.href);
+    if(id!==currentSection||hadEditor)window.goAdminSection(id,null,{history:false});
+  }
+};
+window.goAdminSection=function(id,onReady,options={}){
+  id=adminRouteRegistry.canonical(id);
   if(window.__adminOfflineMode&&id!=='attendance')return aToast('المتاح دون اتصال هو الحضور المحضّر فقط.');
-  if(!adminSections.some(([sectionId])=>sectionId===id))return;
+  if(!adminRouteRegistry.has(id))return;
+  if(!requestAdminEditorLeave())return;
   adminSectionAction=typeof onReady==='function'?{section:id,run:onReady}:null;
   adminSectionNavigationPending=true;
   if(currentSection==='payments'&&id!=='payments')window.stopMonthlyPaymentListeners?.();
   if(id==='attendance'&&currentSection!=='attendance'){attendanceDate=isoDateAdmin();attendanceCloudDate='';attendanceCloudError=null;}
+  if(!window.__adminOfflineMode&&options.history!==false&&currentSection!==id){
+    const url=new URL(location.href);url.searchParams.set('section',id);if(url.hash)url.hash='';
+    if(window.__tmAdminRouteHistory)window.__tmAdminRouteHistory.push(id,url);
+    else history.pushState({adminSection:id},'',url);
+  }
   currentSection=id;
   if(navigator.onLine!==false&&!window.__adminOfflineMode)startAdminLiveData(id);
   syncAdminChrome();
@@ -498,7 +593,10 @@ window.goAdminSection=function(id,onReady){
   });
 };
 
+function requestAdminEditorLeave(){return window.TMAssessmentEditorGuard?window.TMAssessmentEditorGuard.request():window.TMLessonSummaryEditor?.request()!==false;}
+
 function renderAdmin(){
+  if(window.TMAssessmentEditorGuard?.active()||window.TMLessonSummaryEditor?.isOpen())return;
   if(window.__adminOfflineMode){if(window.__adminOfflineCapability)renderOfflineAdmin();return;}
   if(window.__tmAdminBundleState&&window.__tmAdminBundleState!=='ready')return;
   fresh();
@@ -563,7 +661,7 @@ function renderAdmin(){
       ${adminWorkspaceBar()}
       <div id="adminContent"></div>
     </main>
-    <aside class="admin-attention-panel-v69" id="adminAttentionPanel" hidden aria-label="تنبيهات متابعة الطلاب" aria-live="polite"><div class="admin-attention-head-v69"><div><span>متابعة تحتاج تدخلك</span><h2>تنبيهات الطلاب</h2></div><button type="button" aria-label="إغلاق" onclick="toggleAdminAttentionPanel(false)">×</button></div><div id="adminAttentionPanelBody" class="admin-attention-body-v69"><div class="portal-loading"><span></span><b>جارٍ تجهيز التنبيهات…</b></div></div><div class="admin-attention-footer-v69"><button type="button" class="small-btn" onclick="refreshAdminAttentionAlerts(true)">تحديث التنبيهات</button><button type="button" class="small-btn ghost" onclick="enableBookingNotifications()">تفعيل إشعارات الحجز</button></div></aside>
+    <aside class="admin-attention-panel-v69" id="adminAttentionPanel" hidden aria-label="تنبيهات متابعة الطلاب" aria-live="polite"><div class="admin-attention-head-v69"><div><span>متابعة تحتاج تدخلك</span><h2>تنبيهات الطلاب</h2></div><button type="button" aria-label="إغلاق" onclick="toggleAdminAttentionPanel(false)">×</button></div><div id="adminAttentionPanelBody" class="admin-attention-body-v69"><div class="portal-loading"><span></span><b>جارٍ تجهيز التنبيهات…</b></div></div><div class="admin-attention-footer-v69"><button type="button" class="small-btn" onclick="refreshAdminAttentionAlerts(true)">تحديث التنبيهات</button><button type="button" class="small-btn ghost" onclick="enableBookingNotifications()">تفعيل إشعارات الحجوزات وطلبات النقل</button></div></aside>
     <nav class="admin-mobile-bottom" aria-label="التنقل السريع في لوحة التحكم">
       ${[['overview','bar-chart','الرئيسية'],['students','users','الطلاب'],['attendance','calendar','الحضور'],['payments','database','المالية']].map(([id,ic,name])=>`<button type="button" data-admin-nav="${id}" class="${id===currentSection?'active':''}"><span data-icon="${ic}"></span><span>${name}</span></button>`).join('')}
       <details class="admin-mobile-more"><summary aria-label="الأقسام: التقييمات والمحتوى والتقارير والإعدادات"><span aria-hidden="true">⋯</span><span>الأقسام</span></summary><div class="admin-mobile-more-list"><button type="button" data-admin-nav="exams"><span data-icon="clipboard"></span><span>التقييمات</span></button><button type="button" data-admin-nav="curriculum"><span data-icon="book-open"></span><span>المحتوى</span></button><button type="button" data-admin-nav="motivation"><span data-icon="bar-chart"></span><span>التقارير</span></button><button type="button" data-admin-nav="settings"><span data-icon="settings"></span><span>الإعدادات</span></button><button type="button" onclick="openStudentNotificationCenter()"><span data-icon="bell"></span><span>إشعارات الطلاب</span></button><button type="button" onclick="toggleAdminDrawer(true)"><span aria-hidden="true">☰</span><span>كل الأقسام</span></button></div></details></nav>`;
@@ -588,16 +686,31 @@ function renderAdmin(){
   renderSection();
   syncAdminChrome();
   hydrateIcons();
-  if(window.__tmAdminHydrating)return;
-  setTimeout(()=>window.refreshAdminAttentionAlerts?.(),0);
+  if(window.__tmAdminHydrating||window.__tmAdminBootstrapRendering)return;
   if(navigator.onLine!==false&&!window.__adminOfflineMode){startBookingNotifications();startAdminLiveData();}
   setTimeout(()=>{mergeOfflineAttendanceQueue().then(()=>renderOfflineAttendanceStatus()).catch(()=>renderOfflineAttendanceStatus());if(navigator.onLine!==false)syncOfflineAttendanceNow(true);},0);
   // QR camera library is loaded by the existing scanner action when needed.
 
 }
 
-window.enableBookingNotifications=async function(){if(!('Notification' in window))return aToast('المتصفح لا يدعم إشعارات الهاتف');if(!confirm('سيطلب المتصفح إذنًا لإظهار تنبيه عند وصول حجز جديد، حتى لو كانت اللوحة مغلقة. متابعة؟'))return;const permission=await Notification.requestPermission();if(permission!=='granted')return aToast('لم يتم منح إذن الإشعارات. يمكنك تغييره من إعدادات الموقع');localStorage.setItem('mf-booking-notifications','1');startBookingNotifications();try{await window.MFCloud?.registerTeacherPushToken?.();aToast('تم تفعيل تنبيهات الحجز في الخلفية');}catch(error){const raw=`${error?.code||''} ${error?.message||''}`;aToast(/VAPID_KEY_REQUIRED/.test(raw)?'يلزم إضافة مفتاح Web Push العام في firebase-config.js أولًا':'التنبيهات داخل اللوحة تعمل، وتعذر تفعيل Push في الخلفية');}};
-function startBookingNotifications(){if(bookingNotificationUnsubscribe||!window.MFCloud?.subscribeToBookings)return;bookingNotificationUnsubscribe=adminLiveSubscription(callback=>window.MFCloud.subscribeToBookings(callback),(rows,changes)=>{adminData.bookings=rows.filter(row=>{const code=String(row.code||row.id||'');return !bookingActionPending.has(code)&&!acceptedBookingCodes.has(code);});saveData(adminData);updateAdminBookingBadge();window.refreshAdminAttentionFromBookings?.();if(bookingListenerReady){changes.filter(change=>change.type==='added').forEach(change=>{const b=change.doc.data();const code=String(b.code||change.doc.id||'');if(bookingActionPending.has(code)||acceptedBookingCodes.has(code))return;aToast(`حجز جديد: ${b.name||b.studentName||'طالب جديد'}`);if('Notification' in window&&Notification.permission==='granted'&&localStorage.getItem('mf-booking-notifications')==='1'){const n=new Notification('حجز طالب جديد',{body:`${b.name||b.studentName||''} · ${b.grade||''} · ${b.group||''}`,icon:'assets/technominds-logo.png',tag:`booking-${code}`});n.onclick=()=>{window.focus();goAdminSection('bookings');};}});}bookingListenerReady=true;if(currentSection==='bookings'&&!bookingActionPending.size)renderBookings();});}
+window.enableBookingNotifications=async function(){
+  if(!('Notification' in window))return aToast('المتصفح لا يدعم إشعارات الهاتف');
+  if(!confirm('السماح بإشعارات الحجوزات وطلبات النقل على هذا الجهاز، حتى لو كانت اللوحة مغلقة؟'))return;
+  try{
+    const permission=await Notification.requestPermission();
+    if(permission!=='granted')return aToast('لم يتم منح إذن الإشعارات. يمكنك تغييره من إعدادات الموقع');
+    if(!window.MFCloud?.registerTeacherPushToken)throw new Error('PUSH_UNAVAILABLE');
+    const result=await window.MFCloud.registerTeacherPushToken();
+    if(result?.registered!==true)throw new Error('PUSH_REGISTRATION_FAILED');
+    localStorage.setItem('mf-booking-notifications','1');
+    startBookingNotifications();
+    aToast('تم تسجيل الجهاز لإشعارات الحجوزات وطلبات النقل');
+  }catch(error){
+    const raw=`${error?.code||''} ${error?.message||''}`;
+    aToast(/VAPID_KEY_REQUIRED/.test(raw)?'إعداد إشعارات الهاتف غير مكتمل':'تعذر تسجيل الجهاز للإشعارات. راجع إذن المتصفح وحاول تاني.');
+  }
+};
+function startBookingNotifications(){if(bookingNotificationUnsubscribe||!window.MFCloud?.subscribeToBookings)return;bookingNotificationUnsubscribe=adminLiveSubscription(callback=>window.MFCloud.subscribeToBookings(callback),(rows,changes)=>{adminData.bookings=rows.filter(row=>{const code=String(row.code||row.id||'');return !bookingActionPending.has(code)&&!acceptedBookingCodes.has(code);});saveData(adminData);updateAdminBookingBadge();window.refreshAdminAttentionFromBookings?.();if(bookingListenerReady){changes.filter(change=>change.type==='added').forEach(change=>{const b=change.doc.data();const code=String(b.code||change.doc.id||'');if(bookingActionPending.has(code)||acceptedBookingCodes.has(code))return;aToast(`حجز جديد: ${b.name||b.studentName||'طالب جديد'}`);if(!navigator.serviceWorker&&'Notification' in window&&Notification.permission==='granted'&&localStorage.getItem('mf-booking-notifications')==='1'){try{const n=new Notification('Techno Minds',{body:b.name||b.studentName||'',tag:'booking-'+code});n.onclick=()=>{window.focus();goAdminSection('bookings');};}catch(_){}}});}bookingListenerReady=true;if(currentSection==='bookings'&&!bookingActionPending.size)renderBookings();});}
 
 function adminCanRefreshLiveSection(){
   if(adminSectionNavigationPending||adminSectionAction?.section===currentSection)return false;
@@ -611,11 +724,42 @@ function stopAdminSectionLiveData(section){
   if(section!=='exams'&&adminExamAttemptsUnsubscribe){adminExamAttemptsUnsubscribe();adminExamAttemptsUnsubscribe=null;}
   if(section!=='motivation'&&adminMotivationUnsubscribe){adminMotivationUnsubscribe();adminMotivationUnsubscribe=null;}
 }
+let rosterCheckPending=false,rosterLastCheck=0;
+async function verifyRetainedStudents(extra=[],force=false){
+  if(rosterCheckPending||!window.MFCloud?.getStudentRosterRecordsAdmin||!window.MFCloud.auth?.currentUser)return;
+  if(!force&&!extra.length&&(currentSection!=='students'||Date.now()-rosterLastCheck<60000))return;
+  const codes=[...new Set([...extra,...(!extra.length&&(force||currentSection==='students')?adminRosterState.retainedIds():[])])];
+  if(!codes.length)return;
+  const ticket=adminRosterState.ticket(),uid=window.MFCloud.auth.currentUser.uid;
+  rosterCheckPending=true;rosterLastCheck=Date.now();
+  try{
+    const rows=[],missing=[];
+    for(let i=0;i<codes.length;i+=100){
+      const result=await window.MFCloud.getStudentRosterRecordsAdmin({codes:codes.slice(i,i+100)});
+      rows.push(...result.rows);missing.push(...result.missing);
+    }
+    if(uid!==window.MFCloud.auth?.currentUser?.uid||!adminRosterState.verified(rows,missing,ticket))return;
+    const previous=new Map((adminData.students||[]).map(row=>[stCode(row),row]));
+    adminData.students=adminRosterState.view().map(row=>adminRosterState.mergeStudentRecord(previous.get(stCode(row)),row));
+    if(currentSection==='students'&&adminCanRefreshLiveSection())renderStudents();
+  }catch(error){console.warn('roster-verification',error);}
+  finally{rosterCheckPending=false;}
+}
 function startAdminLiveData(section=currentSection){
   if(window.__tmAdminHydrating)return;
   stopAdminSectionLiveData(section);
   const needsGroups=['schedules','attendance','assignments','exams','materials','theoryLectures','curriculum'].includes(section);
   const needsStudents=['overview','students','motivation','attendance','warnings','payments'].includes(section);
+  // Keep shared listeners across quick navigation, then release them when idle.
+  // This avoids repeated initial snapshots while bounding background reads.
+  if(needsGroups){clearTimeout(stopAdminLiveData.groupsIdleTimer);stopAdminLiveData.groupsIdleTimer=null;}
+  else if(adminGroupsUnsubscribe&&!stopAdminLiveData.groupsIdleTimer)stopAdminLiveData.groupsIdleTimer=setTimeout(()=>{
+    stopAdminLiveData.groupsIdleTimer=null;adminGroupsUnsubscribe?.();adminGroupsUnsubscribe=null;
+  },120000);
+  if(needsStudents){clearTimeout(stopAdminLiveData.studentsIdleTimer);stopAdminLiveData.studentsIdleTimer=null;}
+  else if(adminStudentsUnsubscribe&&!stopAdminLiveData.studentsIdleTimer)stopAdminLiveData.studentsIdleTimer=setTimeout(()=>{
+    stopAdminLiveData.studentsIdleTimer=null;adminStudentsUnsubscribe?.();adminStudentsUnsubscribe=null;
+  },120000);
   if(needsGroups&&!adminGroupsUnsubscribe&&window.MFCloud?.subscribeToGroups){
     adminGroupsUnsubscribe=adminLiveSubscription(callback=>window.MFCloud.subscribeToGroups(callback),rows=>{
       adminData.groups=Array.isArray(rows)?rows:[];saveData(adminData);
@@ -623,11 +767,14 @@ function startAdminLiveData(section=currentSection){
     });
   }
   if(needsStudents&&!adminStudentsUnsubscribe&&window.MFCloud?.subscribeToStudents){
-    adminStudentsUnsubscribe=adminLiveSubscription(callback=>window.MFCloud.subscribeToStudents(callback),rows=>{
+    adminStudentsUnsubscribe=adminLiveSubscription(callback=>window.MFCloud.subscribeToStudents(callback),(rows,changes)=>{
       const previous=new Map((adminData.students||[]).map(student=>[stCode(student),student]));
       if((rows||[]).some(row=>{const old=previous.get(stCode(row));return old&&(old.paymentAmount!==row.paymentAmount||old.paymentMonth!==row.paymentMonth||old.paymentAcademicYear!==row.paymentAcademicYear||old.paid!==row.paid);}))adminPaymentPeriods.key='';
-      adminData.students=(rows||[]).map(row=>{const old=previous.get(stCode(row))||{};return {...old,...row,gradeRecordsLoaded:old.gradeRecordsLoaded===true,gradeRecordsError:old.gradeRecordsError===true,attendance:old.attendance||[],grades:old.grades||[],homeworks:old.homeworks||[],recitations:old.recitations||[]};});
+      adminData.students=adminRosterState.mergeLive((rows||[]).map(row=>({...row,_searchOnly:false}))).map(row=>{const old=previous.get(stCode(row))||{};return adminRosterState.mergeStudentRecord(old,row);});
       saveData(adminData);
+      const removed=(changes||[]).filter(change=>change.type==='removed').map(change=>stCode(change.doc.data())).filter(Boolean);
+      if(removed.length)verifyRetainedStudents(removed,true);
+      else if(currentSection==='students')verifyRetainedStudents();
       if((currentSection==='overview'||currentSection==='students'||currentSection==='payments')&&adminCanRefreshLiveSection())renderSection();
     });
   }
@@ -728,7 +875,7 @@ window.adminLogout=async function(){
   }catch(error){aToast(adminActionErrorMessage(error,'تعذر تسجيل الخروج. حاول مرة أخرى.'));return;}
   if(!counts?.total)await window.OfflineAttendance?.clearRoster().catch(error=>console.warn('offline-roster-clear',error));
   localStorage.removeItem(OFFLINE_STAFF_PROFILE_KEY);
-  currentStaff=null;window.__adminOfflineCapability=null;window.__adminOfflineMode=false;clearTimeout(typeof staffCacheTimer==='undefined'?null:staffCacheTimer);sessionStorage.removeItem(typeof STORAGE_KEY==='undefined'?'technominds_academy_v60_data':STORAGE_KEY);
+  if(window.__tmRosterCheckTimer)clearInterval(window.__tmRosterCheckTimer);if(typeof adminRosterState!=='undefined')adminRosterState.clear();currentStaff=null;window.__adminOfflineCapability=null;window.__adminOfflineMode=false;clearTimeout(typeof staffCacheTimer==='undefined'?null:staffCacheTimer);sessionStorage.removeItem(typeof STORAGE_KEY==='undefined'?'technominds_academy_v60_data':STORAGE_KEY);
   stopAdminLiveData();
   location.reload();
 };
@@ -740,8 +887,9 @@ function adminPaymentPeriodKey(context=adminWorkspaceContext()){
   return `${context.academicYear}|${context.month}`;
 }
 function adminPaymentStatus(student){
-  const context=adminWorkspaceContext(),key=`${context.academicYear}|${context.month}`;
-  return adminPaymentPeriods.key===key?adminPaymentPeriods.statuses.get(stCode(student))||'unpaid':null;
+  const key=adminPaymentPeriodKey(),code=stCode(student);
+  if(student._paymentPeriod===key)return student.paymentStatus||null;
+  return adminPaymentPeriods.key===key?adminPaymentPeriods.statuses.get(code)||null:null;
 }
 function refreshOverviewPaymentSummary(){
   if(currentSection!=='overview')return;
@@ -754,31 +902,41 @@ function refreshOverviewPaymentSummary(){
   renderOverview();
 }
 async function loadAdminPaymentStatuses(){
-  if(window.__adminOfflineMode||!window.MFCloud?.getPaymentDashboard)return;
-  const context=adminWorkspaceContext(),key=adminPaymentPeriodKey(context);
-  const uid=window.MFCloud?.auth?.currentUser?.uid;
-  if(adminPaymentPeriods.key===key&&Date.now()-adminPaymentPeriods.updatedAt<15000)return;
-  if(adminPaymentPeriods.pending?.key===key&&adminPaymentPeriods.pending.uid===uid)return adminPaymentPeriods.pending.promise;
-  adminPaymentPeriods.key='';
-  const request={key,uid};
-  const isCurrent=()=>adminPaymentPeriods.pending===request&&Boolean(window.document)&&window.MFCloud?.auth?.currentUser?.uid===uid&&adminPaymentPeriodKey()===key;
-  adminPaymentPeriods.pending=request;
+  if(window.__adminOfflineMode||!window.MFCloud?.getStudentPaymentStatusesAdmin)return;
+  const context=adminWorkspaceContext(),key=adminPaymentPeriodKey(context),uid=window.MFCloud.auth?.currentUser?.uid;
+  const students=(adminData.students||[]).map(s=>({studentCode:stCode(s),grade:s.grade})).filter(s=>s.studentCode);
+  const signature=key+'|'+students.map(s=>s.studentCode+':'+s.grade).sort().join(',');
+  if(adminPaymentPeriods.signature===signature&&Date.now()-adminPaymentPeriods.updatedAt<15000)return;
+  if(adminPaymentPeriods.pending?.signature===signature)return adminPaymentPeriods.pending.promise;
+  const request={signature};adminPaymentPeriods.pending=request;
+  const current=()=>adminPaymentPeriods.pending===request&&window.MFCloud?.auth?.currentUser?.uid===uid&&adminPaymentPeriodKey()===key;
   request.promise=(async()=>{
-    const totals=new Map();let cursor=null;
-    do {
-      const result=await window.MFCloud.getPaymentDashboard({academicYear:context.academicYear,month:context.month,grade:'all',status:'all',cursor});
-      if(!isCurrent())return;
-      for(const row of result.rows||[]){
-        const code=row.student?.studentCode;
-        if(code){const value=totals.get(code)||{student:row.student,month:row.month,academicYear:row.academicYear,expected:0,paid:0,priceConfigured:row.priceConfigured};value.expected+=Number(row.expected||0);value.paid+=Number(row.paid||0);value.remaining=Math.max(0,value.expected-value.paid);totals.set(code,value);}
-      }
-      cursor=result.nextCursor;
-    }while(cursor);
-    adminPaymentPeriods.key=key;adminPaymentPeriods.rows=totals;adminPaymentPeriods.statuses=new Map([...totals].map(([code,value])=>[code,value.paid<=0?'unpaid':value.expected>value.paid?'partial':'paid']));adminPaymentPeriods.updatedAt=Date.now();
+    const totals=new Map();
+    for(let i=0;i<students.length;i+=100){
+      const result=await window.MFCloud.getStudentPaymentStatusesAdmin({students:students.slice(i,i+100),academicYear:context.academicYear,month:context.month});
+      if(!current())return;
+      for(const row of result.rows||[])totals.set(row.studentCode,row);
+    }
+    if(!current())return;
+    adminPaymentPeriods.key=key;adminPaymentPeriods.signature=signature;adminPaymentPeriods.rows=totals;
+    adminPaymentPeriods.statuses=new Map([...totals].map(([code,row])=>[code,row.status]));adminPaymentPeriods.updatedAt=Date.now();
     if(currentSection==='students'&&document.getElementById('studentsTableBox'))window.refreshStudentsTable();
     if(currentSection==='overview')refreshOverviewPaymentSummary();
-  })().catch(()=>{if(isCurrent())adminPaymentPeriods.key='';}).finally(()=>{if(adminPaymentPeriods.pending===request)adminPaymentPeriods.pending=null;});
+  })().catch(()=>{if(current())adminPaymentPeriods.key='';}).finally(()=>{if(adminPaymentPeriods.pending===request)adminPaymentPeriods.pending=null;});
   return request.promise;
+}
+let initialAttentionOwner=null;
+function scheduleInitialAdminAttention(uid){
+  if(!uid||initialAttentionOwner===uid)return;
+  initialAttentionOwner=uid;
+  const run=()=>{
+    if(initialAttentionOwner!==uid)return;
+    initialAttentionOwner=null;
+    if(window.MFCloud?.auth?.currentUser?.uid!==uid||currentStaff?.uid!==uid||navigator.onLine===false)return;
+    window.refreshAdminAttentionAlerts?.();
+  };
+  if(typeof window.requestIdleCallback==='function')window.requestIdleCallback(run,{timeout:3000});
+  else setTimeout(run,250);
 }
 function queueOverviewPaymentLoad(){
   if(overviewPaymentLoadQueued||adminPaymentPeriods.key===adminPaymentPeriodKey()||window.__adminOfflineMode)return;
@@ -831,9 +989,9 @@ function renderOverview(){
 
 function studentRow(st){const s=normalizeStudent(st), c=calcStudentAdmin(s),payment=adminPaymentStatus(s),paymentLabel=payment==='paid'?'تم الدفع':payment==='partial'?'دفع جزئي':payment===null?'جارٍ التحميل':'لم يتم الدفع'; return `<tr><td><b>${safe(s.studentCode)}</b><small style="display:block">موحّد للطالب وولي الأمر</small></td><td>${safe(s.name)}</td><td>${safe(s.grade)}</td><td>${safe(s.group||'بدون مجموعة')}</td><td><span class="badge ${payment==='paid'?'good':payment==='partial'?'warn':'danger'}">${paymentLabel}</span></td><td>${c.attendancePct==null?'—':`${c.attendancePct}%`}</td><td>${c.avg==null?'—':`${c.avg}%`}</td><td><div class="pay-row"><button type="button" class="small-btn primary" ${renderActionAttrs("moveStudentToGroup",[String((s.studentCode)??'')])}>نقل لمجموعة</button><button type="button" class="small-btn" ${renderActionAttrs("editStudent",[String((s.studentCode)??'')])}>تعديل</button><button type="button" class="small-btn" ${renderActionAttrs("copyStudentCodes",[String((s.studentCode)??'')])}>نسخ الكود</button><button type="button" class="small-btn danger" ${renderActionAttrs("regenerateStudentCode",[String((s.studentCode)??'')])}>تغيير الكود الموحّد</button><button type="button" class="small-btn" ${renderActionAttrs("quickPresent",[String((s.studentCode)??'')])}>حضور</button><button type="button" class="small-btn" ${renderActionAttrs("printStudentReport",[String((s.studentCode)??'')])}>تفاصيل</button><button type="button" class="small-btn whatsapp-report-btn" ${renderActionAttrs("sendParentMonthlyReport",[String((s.studentCode)??'')],true)}>واتساب</button><button type="button" class="small-btn danger" ${renderActionAttrs("deleteStudent",[String((s.studentCode)??'')])}>حذف</button></div></td></tr>`;}
 function studentMobileCards(rows){return `<div class="student-mobile-cards">${rows.map(st=>{const s=normalizeStudent(st),c=calcStudentAdmin(s),payment=adminPaymentStatus(s),paymentLabel=payment==='paid'?'تم الدفع':payment==='partial'?'دفع جزئي':payment===null?'جارٍ التحميل':'لم يتم الدفع'; return `<article class="mobile-admin-card"><div class="mobile-admin-card-head"><div><b>${safe(s.name)}</b><small>${safe(s.studentCode)} · ${safe(s.grade)} · ${safe(s.group||'بدون مجموعة')}</small></div><span class="badge ${payment==='paid'?'good':payment==='partial'?'warn':'danger'}">${paymentLabel}</span></div><div class="mobile-card-kpis"><span><small>الحضور</small><b>${c.attendancePct==null?'—':`${c.attendancePct}%`}</b></span><span><small>الدرجات</small><b>${c.avg==null?'—':`${c.avg}%`}</b></span><span><small>التطبيق العملي</small><b>${adminPracticalLabel(c)}</b></span><span><small>الواجب</small><b>${c.homeworkPct==null?'—':`${c.homeworkPct}%`}</b></span></div><div class="mobile-primary-actions"><button type="button" class="small-btn primary" ${renderActionAttrs("moveStudentToGroup",[String((s.studentCode)??'')])}>نقل لمجموعة</button><button type="button" class="small-btn" ${renderActionAttrs("editStudent",[String((s.studentCode)??'')])}>تعديل</button><button type="button" class="small-btn" ${renderActionAttrs("quickPresent",[String((s.studentCode)??'')])}>حضور</button></div><details class="admin-more-actions"><summary>المزيد من الإجراءات</summary><div class="mobile-actions"><button type="button" class="small-btn whatsapp-report-btn" ${renderActionAttrs("sendParentMonthlyReport",[String((s.studentCode)??'')],true)}>واتساب</button><button type="button" class="small-btn" ${renderActionAttrs("copyStudentCodes",[String((s.studentCode)??'')])}>نسخ الكود</button><button type="button" class="small-btn danger" ${renderActionAttrs("regenerateStudentCode",[String((s.studentCode)??'')])}>تغيير الكود الموحّد</button><button type="button" class="small-btn" ${renderActionAttrs("printStudentReport",[String((s.studentCode)??'')])}>التفاصيل</button><button type="button" class="small-btn danger" ${renderActionAttrs("deleteStudent",[String((s.studentCode)??'')])}>حذف الطالب</button></div></details></article>`;}).join('')||'<p class="section-desc">لا يوجد طلاب.</p>'}</div>`;}
-function renderStudents(){fresh();loadAdminPaymentStatuses(); const rows=adminData.students.map(normalizeStudent); content(`<div class="section-head student-section-head-v38"><div><span class="kicker"><span data-icon="users"></span> الطلاب</span><h2 class="section-title">بيانات الطلاب والمتابعة</h2><p class="section-desc">ملف موحّد لكل طالب: الحضور والدرجات والواجبات والتقرير الشهري.</p></div><div class="student-head-actions-v38"><span class="student-count-v38"><b>${rows.length}</b> طالب</span><button type="button" class="btn ghost" onclick="upgradeLegacyAccessCodes()">توحيد الأكواد القديمة</button></div></div><div class="card monthly-report-help-v38"><span class="monthly-report-icon-v38" data-icon="message-circle"></span><div><h3>تقارير ولي الأمر</h3><p>جهّز التقرير وراجعه ثم افتح رسالة واتساب يدويًا من بطاقة الطالب.</p></div></div><details class="card student-create-card-v38"><summary><span class="student-create-icon-v38" data-icon="user-plus"></span><span><b>إضافة طالب جديد</b><small>البيانات الأساسية والكود الموحّد</small></span><i>+</i></summary><form id="addStudentForm" class="grid grid-4"><input name="name" placeholder="اسم الطالب" required><input name="studentPhone" inputmode="tel" placeholder="رقم الطالب"><input name="parentPhone" inputmode="tel" placeholder="رقم ولي الأمر" required><select name="grade">${GRADES.map(g=>`<option>${safe(g)}</option>`).join('')}</select><select name="month">${MONTHS.map(m=>`<option>${safe(m)}</option>`).join('')}</select><select name="group">${adminTargetGroupOptions(false)}</select><textarea name="notes" placeholder="ملاحظات المدرس"></textarea><button class="btn primary" type="submit"><span data-icon="user"></span> تسجيل الطالب وإظهار الكود</button></form></details><div class="admin-toolbar student-filter-bar-v38"><label class="student-search-v38"><span data-icon="search"></span><input id="studentSearchAdmin" placeholder="ابحث بالاسم أو الكود أو رقم ولي الأمر"></label><select id="studentGradeAdmin" aria-label="تصفية حسب المسار"><option value="all">كل المسارات</option>${GRADES.map(g=>`<option>${safe(g)}</option>`).join('')}</select><select id="studentPayAdmin" aria-label="تصفية حسب الدفع"><option value="all">كل حالات الدفع</option><option value="paid">تم الدفع</option><option value="unpaid">لم يتم الدفع</option></select><button type="button" class="btn ghost" onclick="loadAdminStudentMetricsBatch(true)"><span data-icon="refresh-cw"></span> تحديث</button></div><div id="studentsTableBox">${studentsTable(rows)}</div>`); bindAdminAcademicTarget('addStudentForm'); document.getElementById('addStudentForm').onsubmit=async e=>{e.preventDefault(); const form=e.target; const button=form.querySelector('button[type="submit"]'); const input=Object.fromEntries(new FormData(form).entries()); const schedule=(adminData.groups||[]).find(group=>String(group.id||'')===selectedScheduleId(form)); input.scheduleId=input.groupId=schedule?.id||selectedScheduleId(form); input.scheduleDays=schedule?.days||''; input.scheduleStartTime=schedule?.startTime||''; input.scheduleEndTime=schedule?.endTime||''; input.studentPhone=phoneDigits(input.studentPhone); input.parentPhone=phoneDigits(input.parentPhone); input.studentName=input.name; input.paid=false; input.active=true; input.attendance=[]; input.grades=[]; input.homeworks=[]; input.recitations=[]; button.disabled=true; button.classList.add('is-loading'); try{const created=await window.MFCloud?.createStudentAccess?.(input); if(!created?.studentCode)throw new Error('تعذر إنشاء الكود'); const s={...input,...created,parentCode:created.parentCode||created.studentCode,code:created.studentCode,id:created.studentCode}; adminData.students.push(s); saveData(adminData); aToast('تم تسجيل الطالب وإنشاء الكود الموحّد'); window.MFCloud?.logActivity?.('تم تسجيل طالب جديد',{studentCode:s.studentCode}).catch(()=>{}); form.reset(); renderStudents(); showIssuedCodes(s,'تم تسجيل الطالب وإصدار الكود الموحّد');}catch(error){aToast(adminActionErrorMessage(error,'تعذر تسجيل الطالب وإنشاء الكود.'));}finally{button.disabled=false; button.classList.remove('is-loading');}}; ['studentSearchAdmin','studentGradeAdmin','studentPayAdmin'].forEach(id=>document.getElementById(id)?.addEventListener('input',refreshStudentsTable));loadAdminStudentMetricsBatch(true);}
+function renderStudents(){fresh();loadAdminPaymentStatuses(); const rows=adminData.students.map(normalizeStudent); content(`<div class="section-head student-section-head-v38"><div><span class="kicker"><span data-icon="users"></span> الطلاب</span><h2 class="section-title">بيانات الطلاب والمتابعة</h2><p class="section-desc">ملف موحّد لكل طالب: الحضور والدرجات والواجبات والتقرير الشهري.</p></div><div class="student-head-actions-v38"><span class="student-count-v38"><b>${rows.length}</b> طالب</span><button type="button" class="btn ghost" onclick="upgradeLegacyAccessCodes()">توحيد الأكواد القديمة</button></div></div><div class="card monthly-report-help-v38"><span class="monthly-report-icon-v38" data-icon="message-circle"></span><div><h3>تقارير ولي الأمر</h3><p>جهّز التقرير وراجعه ثم افتح رسالة واتساب يدويًا من بطاقة الطالب.</p></div></div><details class="card student-create-card-v38"><summary><span class="student-create-icon-v38" data-icon="user-plus"></span><span><b>إضافة طالب جديد</b><small>البيانات الأساسية والكود الموحّد</small></span><i>+</i></summary><form id="addStudentForm" class="grid grid-4"><input name="name" placeholder="اسم الطالب" required><input name="studentPhone" inputmode="tel" placeholder="رقم الطالب"><input name="parentPhone" inputmode="tel" placeholder="رقم ولي الأمر" required><select name="grade">${GRADES.map(g=>`<option>${safe(g)}</option>`).join('')}</select><select name="month">${MONTHS.map(m=>`<option>${safe(m)}</option>`).join('')}</select><select name="group">${adminTargetGroupOptions(false)}</select><textarea name="notes" placeholder="ملاحظات المدرس"></textarea><button class="btn primary" type="submit"><span data-icon="user"></span> تسجيل الطالب وإظهار الكود</button></form></details><div class="admin-toolbar student-filter-bar-v38"><label class="student-search-v38"><span data-icon="search"></span><input id="studentSearchAdmin" placeholder="ابحث بالاسم أو الكود أو رقم ولي الأمر"></label><select id="studentGradeAdmin" aria-label="تصفية حسب المسار"><option value="all">كل المسارات</option>${GRADES.map(g=>`<option>${safe(g)}</option>`).join('')}</select><select id="studentPayAdmin" aria-label="تصفية حسب الدفع"><option value="all">كل حالات الدفع</option><option value="paid">تم الدفع</option><option value="partial">دفع جزئي</option><option value="unpaid">غير مكتمل الدفع</option></select><button type="button" class="btn ghost" onclick="loadAdminStudentMetricsBatch(true)" data-roster-refresh><span data-icon="refresh-cw"></span> تحديث</button></div><div id="studentsTableBox">${studentsTable(rows)}</div>`); document.querySelector('[data-roster-refresh]')?.addEventListener('click',()=>verifyRetainedStudents([],true));bindAdminAcademicTarget('addStudentForm'); document.getElementById('addStudentForm').onsubmit=async e=>{e.preventDefault(); const form=e.target; const button=form.querySelector('button[type="submit"]'); const input=Object.fromEntries(new FormData(form).entries()); const schedule=(adminData.groups||[]).find(group=>String(group.id||'')===selectedScheduleId(form)); input.scheduleId=input.groupId=schedule?.id||selectedScheduleId(form); input.scheduleDays=schedule?.days||''; input.scheduleStartTime=schedule?.startTime||''; input.scheduleEndTime=schedule?.endTime||''; input.studentPhone=phoneDigits(input.studentPhone); input.parentPhone=phoneDigits(input.parentPhone); input.studentName=input.name; input.paid=false; input.active=true; input.attendance=[]; input.grades=[]; input.homeworks=[]; input.recitations=[]; button.disabled=true; button.classList.add('is-loading'); try{const created=await window.MFCloud?.createStudentAccess?.(input); if(!created?.studentCode)throw new Error('تعذر إنشاء الكود'); const s={...input,...created,parentCode:created.parentCode||created.studentCode,code:created.studentCode,id:created.studentCode}; adminData.students.push(s);adminRosterState.upsert(s); saveData(adminData); aToast('تم تسجيل الطالب وإنشاء الكود الموحّد'); window.MFCloud?.logActivity?.('تم تسجيل طالب جديد',{studentCode:s.studentCode}).catch(()=>{}); form.reset(); renderStudents(); showIssuedCodes(s,'تم تسجيل الطالب وإصدار الكود الموحّد');}catch(error){aToast(adminActionErrorMessage(error,'تعذر تسجيل الطالب وإنشاء الكود.'));}finally{button.disabled=false; button.classList.remove('is-loading');}}; ['studentSearchAdmin','studentGradeAdmin','studentPayAdmin'].forEach(id=>document.getElementById(id)?.addEventListener('input',refreshStudentsTable));loadAdminStudentMetricsBatch(true);}
 function studentsTable(rows){return `${studentMobileCards(rows)}<div class="table-wrap admin-table-desktop"><table><thead><tr><th>الكود</th><th>الطالب</th><th>المسار</th><th>المجموعة</th><th>حالة الدفع</th><th>الحضور</th><th>الدرجات</th><th>إجراء</th></tr></thead><tbody>${rows.map(studentRow).join('')||'<tr><td colspan="8">لا يوجد طلاب</td></tr>'}</tbody></table></div>`;}
-window.refreshStudentsTable=function(){let rows=adminData.students.map(normalizeStudent); const q=normalizeText(document.getElementById('studentSearchAdmin')?.value||''); const g=document.getElementById('studentGradeAdmin')?.value||'all'; const pay=document.getElementById('studentPayAdmin')?.value||'all'; if(q) rows=rows.filter(s=>normalizeText([s.name,s.studentCode,s.parentCode,s.parentPhone,s.studentPhone,s.group].join(' ')).includes(q)); if(g!=='all') rows=rows.filter(s=>adminSameAcademic(s.grade,g)); if(pay==='paid') rows=rows.filter(s=>adminPaymentStatus(s)==='paid'); if(pay==='unpaid') rows=rows.filter(s=>adminPaymentStatus(s)==='unpaid'); document.getElementById('studentsTableBox').innerHTML=studentsTable(rows); hydrateIcons();};
+window.refreshStudentsTable=function(){let rows=adminData.students.map(normalizeStudent); const q=normalizeText(document.getElementById('studentSearchAdmin')?.value||''); const g=document.getElementById('studentGradeAdmin')?.value||'all'; const pay=document.getElementById('studentPayAdmin')?.value||'all'; if(q) rows=rows.filter(s=>normalizeText([s.name,s.studentCode,s.parentCode,s.parentPhone,s.studentPhone,s.group].join(' ')).includes(q)); if(g!=='all') rows=rows.filter(s=>adminSameAcademic(s.grade,g)); if(pay==='paid') rows=rows.filter(s=>adminPaymentStatus(s)==='paid'); if(pay==='partial') rows=rows.filter(s=>adminPaymentStatus(s)==='partial'); if(pay==='unpaid') rows=rows.filter(s=>['unpaid','partial'].includes(adminPaymentStatus(s))); document.getElementById('studentsTableBox').innerHTML=studentsTable(rows); hydrateIcons();};
 window.editStudent=async function(code){const s=adminData.students.find(x=>stCode(x)===code);if(!s)return;const name=prompt('اسم الطالب',stName(s));if(name===null)return;const parentPhone=prompt('رقم ولي الأمر',s.parentPhone||'');if(parentPhone===null)return;const previous={...s};s.name=s.studentName=String(name).trim()||stName(s);s.parentPhone=phoneDigits(parentPhone);s.notes=prompt('ملاحظات المدرس',s.notes||'')??s.notes??'';try{if(!window.MFCloud?.saveStudent)throw new Error('Student service unavailable');await window.MFCloud.saveStudent(s);saveData(adminData);aToast('تم تحديث بيانات الطالب');renderStudents();}catch(error){Object.assign(s,previous);saveData(adminData);aToast(adminActionErrorMessage(error,'تعذر تحديث بيانات الطالب.'));}};
 window.moveStudentToGroup=function(code){
   const student=adminData.students.find(item=>stCode(item)===String(code));if(!student)return;
@@ -843,8 +1001,8 @@ window.moveStudentToGroup=function(code){
   modal.classList.add('show');document.getElementById('studentGroupMoveSelect')?.focus();
 };
 window.closeStudentGroupMove=function(){document.getElementById('studentGroupMoveModal')?.classList.remove('show');};
-window.confirmStudentGroupMove=async function(code){const student=adminData.students.find(item=>stCode(item)===String(code)),select=document.getElementById('studentGroupMoveSelect');if(!student||!select)return;const group=(adminData.groups||[]).find(item=>String(item.id)===String(select.value));Object.assign(student,{group:group?.name||'',groupId:group?.id||'',scheduleId:group?.id||'',scheduleDays:group?.days||'',scheduleStartTime:group?.startTime||'',scheduleEndTime:group?.endTime||'',groupAssignmentPending:!group});try{await window.MFCloud?.saveStudent?.(student);persist(group?'تم نقل الطالب إلى المجموعة':'تم حفظ الطالب بدون مجموعة');closeStudentGroupMove();renderStudents();}catch(error){aToast(adminActionErrorMessage(error,'تعذر حفظ المجموعة الجديدة.'));}};
-window.deleteStudent=async function(code){code=String(code||'');if(studentDeletionPending.has(code)||!confirm('سيتم إنشاء نسخة استرجاع ثم حذف الطالب وكل بياناته. متابعة؟'))return;const student=adminData.students.find(s=>stCode(s)===code);studentDeletionPending.add(code);try{const result=await window.MFCloud?.deleteStudentSafely?.(student||{studentCode:code});if(!result?.ok)throw new Error('تعذر تأكيد الحذف');adminData.students=adminData.students.filter(s=>stCode(s)!==code);saveData(adminData);aToast(result.backupMode==='browser'?'تم تنزيل نسخة استرجاع وحذف الطالب':'تم حفظ نسخة استرجاع وحذف الطالب');renderStudents();}catch(error){aToast(adminActionErrorMessage(error,'تعذر حذف الطالب بأمان، ولم يتم حذفه من القائمة.'));}finally{studentDeletionPending.delete(code);}};
+window.confirmStudentGroupMove=async function(code){const student=adminData.students.find(item=>stCode(item)===String(code)),select=document.getElementById('studentGroupMoveSelect');if(!student||!select)return;const group=(adminData.groups||[]).find(item=>String(item.id)===String(select.value));Object.assign(student,{group:group?.name||'',groupId:group?.id||'',scheduleId:group?.id||'',scheduleDays:group?.days||'',scheduleStartTime:group?.startTime||'',scheduleEndTime:group?.endTime||'',groupAssignmentPending:!group});try{await window.MFCloud?.saveStudent?.(student);adminRosterState.upsert(student);persist(group?'تم نقل الطالب إلى المجموعة':'تم حفظ الطالب بدون مجموعة');closeStudentGroupMove();renderStudents();}catch(error){aToast(adminActionErrorMessage(error,'تعذر حفظ المجموعة الجديدة.'));}};
+window.deleteStudent=async function(code){code=String(code||'');if(studentDeletionPending.has(code)||!confirm('سيتم إنشاء نسخة استرجاع ثم حذف الطالب وكل بياناته. متابعة؟'))return;const student=adminData.students.find(s=>stCode(s)===code);studentDeletionPending.add(code);try{const result=await window.MFCloud?.deleteStudentSafely?.(student||{studentCode:code});if(!result?.ok)throw new Error('تعذر تأكيد الحذف');adminRosterState.invalidate(code);adminData.students=adminData.students.filter(s=>stCode(s)!==code);saveData(adminData);aToast(result.backupMode==='browser'?'تم تنزيل نسخة استرجاع وحذف الطالب':'تم حفظ نسخة استرجاع وحذف الطالب');renderStudents();}catch(error){aToast(adminActionErrorMessage(error,'تعذر حذف الطالب بأمان، ولم يتم حذفه من القائمة.'));}finally{studentDeletionPending.delete(code);}};
 window.printStudentReport=async function(code){
   const s=adminData.students.find(x=>stCode(x)===code);if(!s)return aToast('لم يتم العثور على الطالب');
   const w=window.open('','_blank');if(!w)return aToast('اسمح بفتح النوافذ المنبثقة لعرض ملف الطالب');
@@ -877,7 +1035,7 @@ window.regenerateStudentCode=async function(code){
   if(!confirm('سيتم تغيير الكود الموحّد وتحديث سجلات الطالب وبوابة ولي الأمر. متابعة؟'))return;
   const oldCode=stCode(s),newCode=newStudentCode();
   const proposed={...s,studentCode:newCode,code:newCode,id:newCode,parentCode:newCode};
-  try{if(!window.MFCloud?.migrateStudentCode)throw new Error('Student migration service unavailable');await window.MFCloud.migrateStudentCode(oldCode,newCode,proposed);Object.assign(s,proposed);(adminData.bookings||[]).forEach(item=>{if(item.studentCode===oldCode)item.studentCode=newCode;});(adminData.examAttempts||[]).forEach(item=>{if(item.studentCode===oldCode)item.studentCode=newCode;});(adminData.grades||[]).forEach(item=>{if(item.studentCode===oldCode)item.studentCode=newCode;});saveData(adminData);aToast('تم تغيير كود الطالب وتحديث جميع السجلات');renderStudents();}
+  try{if(!window.MFCloud?.migrateStudentCode)throw new Error('Student migration service unavailable');await window.MFCloud.migrateStudentCode(oldCode,newCode,proposed);adminRosterState.invalidate(oldCode);Object.assign(s,proposed);adminRosterState.upsert(s);(adminData.bookings||[]).forEach(item=>{if(item.studentCode===oldCode)item.studentCode=newCode;});(adminData.examAttempts||[]).forEach(item=>{if(item.studentCode===oldCode)item.studentCode=newCode;});(adminData.grades||[]).forEach(item=>{if(item.studentCode===oldCode)item.studentCode=newCode;});saveData(adminData);aToast('تم تغيير كود الطالب وتحديث جميع السجلات');renderStudents();}
   catch(error){aToast(adminActionErrorMessage(error,'تعذر تغيير الكود؛ ظل الكود القديم كما هو.'));}
 };
 window.upgradeLegacyAccessCodes=async function(){
@@ -1005,8 +1163,8 @@ async function saveAttendanceRecord(st,status,method,attendanceCode=''){
   if(!saved?.id)throw new Error('تعذر تأكيد حفظ الحضور');
   st.attendance=st.attendance||[];const existing=st.attendance.find(row=>row.id&&row.id===saved.id)||findAttendance(st,attendanceDate,saved.classSessionId||record.classSessionId);if(existing)Object.assign(existing,saved);else st.attendance.push(saved);saveData(adminData);return saved;
 }
-async function registerQrAttendance(code){const scanned=String(code||'').trim().toUpperCase(),now=Date.now();if(!scanned||qrScanBusy||(scanned===qrLastValue&&now-qrLastAt<2500))return;qrScanBusy=true;qrLastValue=scanned;qrLastAt=now;try{if(navigator.onLine!==false&&window.MFCloud?.ready&&!ensureAttendanceCloudDay()){await attendanceCloudPending;if(attendanceCloudDate!==attendanceDate)throw new Error('تعذر تأكيد حضور اليوم من الخادم.');}fresh();const cached=(await window.OfflineAttendance?.getRoster?.().catch(()=>[])||[]).filter(row=>row.ownerUid===currentStaff?.uid);let st=adminData.students.map(normalizeStudent).find(s=>String(s.attendanceCode||'').trim().toUpperCase()===scanned)||cached.find(s=>String(s.attendanceCode).trim().toUpperCase()===scanned);if(st&&!adminData.students.some(s=>stCode(s)===st.studentCode))adminData.students.push(st);if(!st){aToast('رمز الحضور غير صحيح أو غير موجود في قائمة الطلاب المحفوظة.');return;}const original=adminData.students.find(s=>stCode(s)===st.studentCode);const allowed=attendanceDayAllowed(original);if(!allowed.ok){aToast(allowed.message);return;}if(attendanceNeedsSessionSelection(original))return aToast('اختر الحصة من حصة اليوم قبل تسجيل الحضور.');const existing=findAttendance(original,attendanceDate,`${attendanceMembershipFor(original,attendanceDate).scheduleId}_${attendanceDate}`);if(existing?.status==='present'&&existing.syncStatus!=='failed'){aToast(existing.syncStatus==='pending'?'الحضور محفوظ على الهاتف وينتظر المزامنة.':'الطالب مسجل حضور بالفعل اليوم.');return;}const saved=await saveAttendanceRecord(original,'present','qr_scan',scanned);if(navigator.vibrate)navigator.vibrate(120);aToast(saved.offlinePending?`حضور ${st.name}: محفوظ محليًا، ينتظر المزامنة`:`تم تسجيل حضور ${st.name}`);await renderOfflineAttendanceStatus();}catch(error){aToast(adminActionErrorMessage(error,'تعذر تسجيل الحضور.'));}finally{qrScanBusy=false;}}
-window.quickPresent=function(code){attendanceDate=isoDateAdmin(); registerQrAttendance(code);};
+async function registerQrAttendance(code){const scanDate=attendanceDate,scanned=String(code||'').trim().toUpperCase(),now=Date.now();if(!scanned||qrScanBusy||(scanned===qrLastValue&&now-qrLastAt<2500))return;qrScanBusy=true;qrLastValue=scanned;qrLastAt=now;try{if(navigator.onLine!==false&&window.MFCloud?.ready&&!ensureAttendanceCloudDay()){await attendanceCloudPending;if(attendanceCloudDate!==attendanceDate)throw new Error('تعذر تأكيد حضور اليوم من الخادم.');}fresh();const cached=(await window.OfflineAttendance?.getRoster?.().catch(()=>[])||[]).filter(row=>row.ownerUid===currentStaff?.uid);let st=adminData.students.map(normalizeStudent).find(s=>String(s.attendanceCode||'').trim().toUpperCase()===scanned)||cached.find(s=>String(s.attendanceCode).trim().toUpperCase()===scanned);if(st&&!adminData.students.some(s=>stCode(s)===st.studentCode))adminData.students.push(st);if(!st){aToast('رمز الحضور غير صحيح أو غير موجود في قائمة الطلاب المحفوظة.');return;}const original=adminData.students.find(s=>stCode(s)===st.studentCode);const allowed=attendanceDayAllowed(original);if(!allowed.ok){aToast(allowed.message);return;}if(attendanceNeedsSessionSelection(original))return aToast('اختر الحصة من حصة اليوم قبل تسجيل الحضور.');const existing=findAttendance(original,attendanceDate,`${attendanceMembershipFor(original,attendanceDate).scheduleId}_${attendanceDate}`);if(existing?.status==='present'&&existing.syncStatus!=='failed'){aToast(existing.syncStatus==='pending'?'الحضور محفوظ على الهاتف وينتظر المزامنة.':'الطالب مسجل حضور بالفعل اليوم.');return;}const saved=await saveAttendanceRecord(original,'present','qr_scan',scanned);if(navigator.vibrate)navigator.vibrate(120);aToast(saved.offlinePending?`حضور ${st.name}: محفوظ محليًا، ينتظر المزامنة`:`تم تسجيل حضور ${st.name}`);refreshAttendanceStudentCard(st.studentCode,scanDate);await renderOfflineAttendanceStatus();}catch(error){aToast(adminActionErrorMessage(error,'تعذر تسجيل الحضور.'));}finally{qrScanBusy=false;}}
+window.quickPresent=function(code){attendanceDate=isoDateAdmin();return window.setAttendanceStatus(code,'present');};
 window.markAbsentForMissing=async function(){fresh();const grade=selectedGrade(),group=selectedGroup();if(grade==='all'||group==='all')return aToast('اختر الصف والمجموعة قبل إنهاء الحضور.');const students=attendanceStudents(grade,group);if(!students.length)return aToast('لا يوجد طلاب في هذه المجموعة.');if(students.some(st=>attendanceNeedsSessionSelection(st)))return aToast('اختر الحصة المحددة من حصة اليوم؛ لا يمكن إنهاء حصص متعددة كحالة يوم واحدة.');const allowed=attendanceDayAllowed(students[0]);if(!allowed.ok)return aToast(allowed.message);if(!confirm('تأكيد إنهاء الحضور وتسجيل كل طالب لم يُمسح QR الخاص به غائبًا؟'))return;const scheduleId=allowed.scheduleId;try{if(!window.MFCloud?.bulkMarkAttendance)throw new Error('Bulk attendance service unavailable');const result=await window.MFCloud.bulkMarkAttendance({date:attendanceDate,grade,group,scheduleId});attendanceCloudDate='';attendanceCloudError=null;aToast(result.saved?`تم تسجيل غياب ${result.saved} طالب في عملية واحدة`:'كل الطلاب لديهم حالة مسجلة لهذا اليوم');renderAttendance();}catch(error){attendanceCloudDate='';attendanceCloudError=null;aToast(adminActionErrorMessage(error,'تعذر إكمال الغياب الجماعي. حدّث الحضور لمراجعة السجلات التي حُفظت.'));renderAttendance();}};
 function todayAttendanceRows(){
   return attendanceStudents(selectedGrade(),selectedGroup()).flatMap(st=>{
@@ -1015,12 +1173,11 @@ function todayAttendanceRows(){
     return rows.filter(row=>{const session=String(row.classSessionId||row.sessionId||'');if(!session&&specific||seen.has(session)||findAttendance(st,row.date,session)!==row)return false;seen.add(session);return true;}).map(row=>({...row,studentName:st.name,studentCode:st.studentCode,grade:st.grade,group:membership.group}));
   });
 }
-function attendanceRosterHTML(){
-  const rows=attendanceStudents(selectedGrade(),selectedGroup());
+function attendanceRosterHTML(rows=attendanceStudents(selectedGrade(),selectedGroup())){
   return `<div class="attendance-roster">${rows.map(st=>{
     const record=findAttendance(st,attendanceDate,`${attendanceMembershipFor(st,attendanceDate).scheduleId}_${attendanceDate}`),multiple=attendanceNeedsSessionSelection(st),status=multiple?'multiple_sessions':record?.status||'',recited=!!findClassProgress(st,'recitation'),homework=!!findClassProgress(st,'homework'),allowed=attendanceDayAllowed(st);
     const scheduleHint=allowed.ok?`جلسة المجموعة الافتراضية · مواعيد المجموعة: ${allowed.days.join(' و')}`:allowed.message;
-    return `<article class="attendance-student ${status||'pending'}">
+    return `<article class="attendance-student ${status||'pending'}" data-attendance-student="${safe(st.studentCode)}">
       <span class="student-avatar">${safe(String(st.name||'ط').trim().charAt(0))}</span>
       <div><b>${safe(st.name)}</b><small>${safe(st.studentCode)} · ${safe(st.group||'-')}</small><small>${recited?'✓ سمّع':'لم يسمّع'} · ${homework?'✓ عمل الواجب':'لم يعمل الواجب'}</small><small class="${allowed.ok?'':'attendance-schedule-warning'}">${safe(scheduleHint)}</small></div>
       <span class="badge ${status?badgeStatus(status):'warn'}">${multiple?'حصة محددة · راجع حصة اليوم':status==='present'?(record?.syncStatus==='failed'?'فشلت المزامنة':record?.syncStatus==='syncing'?'جارٍ المزامنة':record?.syncStatus==='pending'?'حاضر · ينتظر الرفع':'حاضر'):status==='absent'?'غائب':'لم يسجل'}</span>
@@ -1033,23 +1190,54 @@ function attendanceRosterHTML(){
     </article>`;
   }).join('')||'<p class="section-desc">لا يوجد طلاب مطابقون للاختيار.</p>'}</div>`;
 }
+// Refresh only the affected card and summaries after a confirmed change.
+// Keep the surrounding roster, open history and keyboard focus in place.
+function refreshAttendanceStudentCard(code,date){
+  if(currentSection!=='attendance'||attendanceDate!==date)return;
+  const student=adminData.students.find(item=>String(stCode(item))===String(code));
+  const card=[...document.querySelectorAll('[data-attendance-student]')].find(el=>el.dataset.attendanceStudent===String(code));
+  if(!student||!card)return;
+  const template=document.createElement('template');
+  template.innerHTML=attendanceRosterHTML([student]);
+  const replacement=template.content.firstElementChild;
+  if(!replacement)return;
+  const buttons=[...card.querySelectorAll('button')],focusIndex=buttons.indexOf(document.activeElement);
+  card.replaceWith(replacement);
+  if(focusIndex>=0)replacement.querySelectorAll('button')[focusIndex]?.focus({preventScroll:true});
+  const summary=document.querySelector('[data-attendance-summary]');
+  if(summary)summary.innerHTML=attendanceReportHTML();
+  const history=document.querySelector('.attendance-history');
+  if(history?.open){
+    const body=history.querySelector('[data-attendance-history]');
+    if(body&&!body.contains(document.activeElement))body.innerHTML=attendanceLogHTML();
+  }
+}
+const attendanceActionsPending=new Set();
 window.setAttendanceStatus=async function(code,status){
   const st=adminData.students.find(item=>String(stCode(item))===String(code));
   if(!st)return aToast('الطالب غير موجود');
   if(attendanceNeedsSessionSelection(st))return aToast('اختر الحصة من حصة اليوم قبل تسجيل الحضور.');
   const allowed=attendanceDayAllowed(st);
   if(!allowed.ok)return aToast(allowed.message);
+  const date=attendanceDate,key=JSON.stringify([code,date]);
+  if(attendanceActionsPending.has(key))return;
+  attendanceActionsPending.add(key);
+  const card=[...document.querySelectorAll('[data-attendance-student]')].find(el=>el.dataset.attendanceStudent===String(code));
+  card?.setAttribute('aria-busy','true');
   try{
     await saveAttendanceRecord(st,status,'manual_button');
+    refreshAttendanceStudentCard(code,date);
     aToast(status==='present'?'تم تسجيل الحضور':'تم تسجيل الغياب');
   }catch(error){
     aToast(adminActionErrorMessage(error,'تعذر حفظ حالة الحضور.'));
+  }finally{
+    attendanceActionsPending.delete(key);
+    card?.removeAttribute('aria-busy');
   }
-  renderAttendance();
 };
 window.toggleClassProgress=async function(code,type){
   const student=adminData.students.find(item=>String(stCode(item))===String(code));if(!student)return aToast('الطالب غير موجود');
-  const actionKey=`${code}:${type}:${attendanceDate}`;
+  const date=attendanceDate,actionKey=`${code}:${type}:${date}`;
   if(classProgressActionPending.has(actionKey))return;
   const existing=findClassProgress(student,type),completed=!existing,key=type==='recitation'?'recitations':'homeworks';
   student[key]=student[key]||[];
@@ -1059,7 +1247,7 @@ window.toggleClassProgress=async function(code,type){
   if(completed)student[key].push(record);
   classProgressActionPending.add(actionKey);
   saveData(adminData);
-  renderAttendance();
+  refreshAttendanceStudentCard(code,date);
   try{
     const result=await window.MFCloud?.recordClassProgress?.(record);
     if(!result)throw new Error('تعذر الحفظ');
@@ -1068,7 +1256,7 @@ window.toggleClassProgress=async function(code,type){
     saveData(adminData);
     aToast(completed?(type==='recitation'?`تم تسجيل تطبيق عملي ${stName(student)}`:`تم تسجيل واجب ${stName(student)}`):(type==='recitation'?'تم إلغاء علامة التطبيق العملي':'تم إلغاء علامة الواجب'));
   }catch(error){
-    student[key]=before;saveData(adminData);renderAttendance();
+    student[key]=before;saveData(adminData);refreshAttendanceStudentCard(code,date);
     aToast(adminActionErrorMessage(error,'تعذر حفظ متابعة الحصة.'));
   }finally{classProgressActionPending.delete(actionKey);}
 };
@@ -1347,7 +1535,7 @@ window.approveReview=function(id){const r=adminData.reviews.find(x=>x.id===id); 
 function backupPayload(){fresh();return {schemaVersion:2,exportedAt:new Date().toISOString(),project:'eng-amr-khaled-academy',data:adminData};}
 function downloadJson(filename,payload){const blob=new Blob([JSON.stringify(payload,null,2)],{type:'application/json;charset=utf-8'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=filename;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 window.exportFullBackup=function(){const stamp=new Date().toISOString().replace(/[:.]/g,'-');downloadJson(`mf-platform-backup-${stamp}.json`,backupPayload());aToast('تم تنزيل النسخة الاحتياطية');};
-function validateBackupData(value){const data=value?.data||value;if(!data||typeof data!=='object')throw new Error('ملف غير صالح');for(const key of ['students','bookings','materials','questions','exams','examAttempts','reviews','groups','assignments'])if(data[key]!==undefined&&!Array.isArray(data[key]))throw new Error(`القسم ${key} غير صالح`);return mergeData(data);}
+function validateBackupData(value){if(!value||typeof value!=='object'||Array.isArray(value)||(value.project!==undefined&&value.project!=='eng-amr-khaled-academy'))throw new Error('ملف نسخة احتياطية كاملة غير صالح');const data=Object.prototype.hasOwnProperty.call(value,'data')?value.data:value;if(!data||typeof data!=='object'||Array.isArray(data)||!['students','bookings','groups','materials','questions','exams','assignments'].every(key=>Array.isArray(data[key])))throw new Error('ملف نسخة احتياطية كاملة غير صالح');if(!data||typeof data!=='object')throw new Error('ملف غير صالح');for(const key of ['students','bookings','materials','questions','exams','examAttempts','reviews','groups','assignments'])if(data[key]!==undefined&&!Array.isArray(data[key]))throw new Error(`القسم ${key} غير صالح`);return mergeData(data);}
 window.importFullBackup=async function(input){const file=input?.files?.[0];if(!file)return;const before=adminData;try{const parsed=JSON.parse(await file.text()),restored=validateBackupData(parsed);if(!confirm(`استعادة نسخة تحتوي على ${restored.students.length} طالب و${restored.exams.length} امتحان؟ سيتم استبدال البيانات الحالية.`))return;downloadJson(`mf-platform-before-restore-${Date.now()}.json`,backupPayload());if(!window.MFCloud?.saveSiteData)throw new Error('Restore service unavailable');await window.MFCloud.saveSiteData(restored,{full:true});adminData=restored;saveData(adminData);aToast('تمت استعادة النسخة الاحتياطية');renderBackup();}catch(error){adminData=before;saveData(adminData);aToast(adminActionErrorMessage(error,'تعذر استعادة النسخة؛ لم تتغير البيانات الحالية.'));}finally{if(input)input.value='';}};
 window.refreshActivityLog=async function(){renderBackup(true);};
 async function renderBackup(loading=false){
@@ -1402,9 +1590,9 @@ function renderAttendance(){
     </div>
     <div id="offlineAttendanceStatus" class="offline-attendance-status" aria-live="polite"><div><b>جاري فحص حالة الاتصال…</b><small>يمكن مسح QR دون إنترنت بعد تنزيل قائمة الطلاب.</small></div></div>
   </div>
-  <div class="attendance-summary-card card">${attendanceReportHTML()}<p class="section-desc">الحالات محسوبة لكل حصة؛ إدارة الحصص المتعددة من «حصة اليوم».</p></div>
+  <div class="attendance-summary-card card"><div data-attendance-summary>${attendanceReportHTML()}</div><p class="section-desc">الحالات محسوبة لكل حصة؛ إدارة الحصص المتعددة من «حصة اليوم».</p></div>
   <div class="card attendance-roster-card"><div class="profile-top"><div><h3>طلاب المجموعة</h3><p class="section-desc">الأزرار المعلّمة بعلامة ✓ محفوظة في ملف الطالب لنفس تاريخ الحصة. أزرار الحضور تتوقف تلقائيًا إذا كان التاريخ خارج موعد المجموعة.</p></div></div>${attendanceRosterHTML()}</div>
-  <details class="card attendance-history"><summary>عرض سجل اليوم بالتفصيل</summary>${attendanceLogHTML()}</details>
+  <details class="card attendance-history"><summary>عرض سجل اليوم بالتفصيل</summary><div data-attendance-history>${attendanceLogHTML()}</div></details>
   <div id="qrScannerModal" class="qr-modal" hidden><div class="card qr-modal-card"><div class="profile-top"><h3>ماسح QR الطالب</h3><button type="button" class="small-btn danger" onclick="closeQrScanner()">إغلاق</button></div><div id="adminQrReader"></div><p class="section-desc">وجّه كاميرا الموبايل على QR الطالب. ستشعر باهتزاز عند نجاح التسجيل.</p><form id="offlineQrManualForm" class="offline-qr-manual"><input name="code" autocomplete="off" placeholder="أو اكتب كود الطالب يدويًا"><button class="btn ghost" type="submit">تسجيل الكود</button></form></div></div>`);
   const gd=document.getElementById('attendanceGrade'),gr=document.getElementById('attendanceGroup'),date=document.getElementById('attendanceDate');
   if(gd)gd.value=sessionStorage.getItem('attGrade')||'all';
@@ -1416,7 +1604,7 @@ function renderAttendance(){
   renderOfflineAttendanceStatus();hydrateIcons();
 }
 function examBuilderCard(index){return `<article class="exam-builder-question" data-exam-question><div class="exam-question-head"><b>السؤال <span data-question-number>${index+1}</span></b><button class="small-btn danger" type="button" onclick="removeExamQuestion(this)">حذف</button></div><div class="exam-meta-grid"><div class="field"><label>نوع السؤال</label><select data-question-type onchange="updateExamQuestionType(this)"><option value="mcq">اختياري</option><option value="truefalse">صح أو غلط</option><option value="fill">أكمل</option><option value="essay">مقالي</option><option value="code">كتابة كود</option></select></div><div class="field"><label>درجة السؤال</label><input data-question-mark type="number" min="0.25" step="0.25" value="1" required oninput="updateExamTotal()"></div></div><div class="field"><label>نص السؤال</label><textarea data-question-text rows="2" required placeholder="اكتب السؤال هنا"></textarea></div><div data-auto-answer><div class="exam-options-grid">${['أ','ب','ج','د'].map((label,i)=>`<label><span>${label}</span><input data-question-option="${i}" required placeholder="الإجابة ${label}"></label>`).join('')}</div><div class="field correct-answer-field"><label>الإجابة الصحيحة</label><select data-correct-answer required><option value="">اختار الإجابة الصحيحة</option>${['أ','ب','ج','د'].map(label=>`<option value="${label}">${label}</option>`).join('')}</select></div></div><div class="field" data-model-answer hidden><label>إجابة نموذجية اختيارية للمدرس</label><textarea data-question-model rows="2"></textarea></div><button class="btn ghost add-question-under" type="button" onclick="addExamQuestionAfter(this)">+ إضافة سؤال تحت ده</button></article>`;}
-function renumberExamQuestions(){document.querySelectorAll('[data-exam-question]').forEach((card,index)=>{const number=card.querySelector('[data-question-number]');if(number)number.textContent=index+1;});}
+function renumberExamQuestions(){document.querySelectorAll('[data-exam-question]').forEach((card,index)=>{const number=card.querySelector('[data-question-number]');if(number)number.textContent=index+1;});window.TMAssessmentEditorGuard?.changed(document.getElementById('examFormV6061'));}
 window.addExamQuestion=function(){const list=document.getElementById('examQuestionsBuilder');if(!list)return;list.insertAdjacentHTML('beforeend',examBuilderCard(list.children.length));renumberExamQuestions();list.lastElementChild?.scrollIntoView({behavior:'smooth',block:'center'});};
 window.addExamQuestionAfter=function(button){const card=button.closest('[data-exam-question]');card?.insertAdjacentHTML('afterend',examBuilderCard(0));renumberExamQuestions();card?.nextElementSibling?.scrollIntoView({behavior:'smooth',block:'center'});};
 window.updateExamQuestionType=function(select){const card=select.closest('[data-exam-question]'),type=select.value,auto=card.querySelector('[data-auto-answer]'),model=card.querySelector('[data-model-answer]'),inputs=[...card.querySelectorAll('[data-question-option]')],answer=card.querySelector('[data-correct-answer]');auto.hidden=type==='essay'||type==='code'||type==='fill';const modelInput=card.querySelector('[data-question-model]');modelInput.required=type==='fill';modelInput.maxLength=2000;model.querySelector('label').textContent=type==='fill'?'الإجابات المقبولة (كل بديل في سطر أو افصل بـ |) — فراغ واحد لكل سؤال':'إجابة نموذجية اختيارية للمدرس';model.hidden=!auto.hidden;inputs.forEach((input,index)=>{const hidden=type==='truefalse'&&index>1;input.closest('label').hidden=hidden;input.required=!auto.hidden&&!hidden;if(type==='truefalse')input.value=index===0?'صح':index===1?'غلط':'';});answer.required=!auto.hidden;if(type==='truefalse'){answer.innerHTML='<option value="">حدد الإجابة</option><option value="أ">صح</option><option value="ب">غلط</option>';}else answer.innerHTML='<option value="">اختار الإجابة الصحيحة</option>'+['أ','ب','ج','د'].map(label=>`<option value="${label}">${label}</option>`).join('');};
@@ -1429,8 +1617,10 @@ function paperExamAudience(form){
   return (adminData.students||[]).map(normalizeStudent).filter(st=>st.active!==false&&(!grade||grade==='كل المسارات'||adminSameAcademic(st.grade,grade))&&(group==='كل المجموعات'||st.group===group)&&(!st.academicYear||st.academicYear===academicYear)&&(!st.term||st.term===term));
 }
 function paperExamFields(form){const group=form.elements.group.value,found=(adminData.groups||[]).find(row=>row.name===group);return {examId:paperExamState.examId||undefined,title:form.elements.title.value.trim(),examDate:form.elements.examDate.value,totalScore:Number(form.elements.totalScore.value),grade:form.elements.grade.value,group,scheduleId:group==='كل المجموعات'?'':String(found?.id||''),academicYear:form.elements.academicYear.value,term:form.elements.term.value,required:form.elements.required.checked};}
-function paperExamStudentRows(){
+function paperExamRowContext(form){return JSON.stringify(['grade','group','academicYear','term','totalScore'].map(name=>form.elements[name]?.value||''));}
+ function paperExamStudentRows(){
   const form=document.getElementById('paperExamForm'),box=document.getElementById('paperExamStudents');if(!form||!box)return;
+  box.dataset.rowContext=paperExamRowContext(form);
   if(!paperExamState.examId){box.innerHTML='';return;}
   const max=Number(form.elements.totalScore.value),rows=paperExamAudience(form);
   box.innerHTML=`<h3>طلاب الامتحان الورقي (${rows.length})</h3><div class="table-wrap"><table><thead><tr><th>الطالب</th><th>الكود</th><th>الدرجة / ${safe(max)}</th><th>غائب</th><th>ملاحظة</th></tr></thead><tbody>${rows.map(st=>{const code=stCode(st),saved=(adminData.examAttempts||[]).find(a=>a.examId===paperExamState.examId&&stCode(a)===code);return `<tr data-paper-student="${safe(code)}"><td>${safe(st.name)}</td><td>${safe(code)}</td><td><input data-paper-score type="number" min="0" max="${safe(max)}" step="any" value="${saved?.score??''}" ${saved?.status==='absent'?'disabled':''} aria-label="درجة ${safe(st.name)}"></td><td><input data-paper-absent type="checkbox" ${saved?.status==='absent'?'checked':''} aria-label="غائب ${safe(st.name)}"></td><td><input data-paper-note maxlength="500" value="${safe(saved?.note||'')}" aria-label="ملاحظة ${safe(st.name)}"></td></tr>`;}).join('')}</tbody></table></div><button type="button" id="savePaperExamGrades" class="btn primary" ${rows.length?'':'disabled'}>حفظ درجات الامتحان الورقي</button>`;
@@ -1438,8 +1628,10 @@ function paperExamStudentRows(){
   document.getElementById('savePaperExamGrades')?.addEventListener('click',async()=>{
     if(paperExamState.saving)return;const selected=[...box.querySelectorAll('tr[data-paper-student]')].map(row=>({studentCode:row.dataset.paperStudent,score:row.querySelector('[data-paper-score]').value,status:row.querySelector('[data-paper-absent]').checked?'absent':'corrected',note:row.querySelector('[data-paper-note]').value}));
     if(selected.some(row=>row.status==='corrected'&&(row.score===''||!Number.isFinite(Number(row.score))||Number(row.score)<0||Number(row.score)>max)))return aToast('سجّل درجة صحيحة أو حدّد غائبًا لكل طالب.');
-    paperExamState.saving=true;const button=document.getElementById('savePaperExamGrades');button.disabled=true;
-    try{const result=await window.MFCloud.savePaperExamGradesAdmin({...paperExamFields(form),results:selected});aToast(`تم حفظ ${result.saved} نتيجة في السجلات الرسمية.`);}catch(error){aToast(adminActionErrorMessage(error,'تعذر حفظ درجات الامتحان الورقي.'));}finally{paperExamState.saving=false;button.disabled=false;}
+    const root=form.closest('.paper-exam-panel-v7002'),guard=window.TMAssessmentEditorGuard,submitted=guard?.capture(root);
+    if(box.dataset.rowContext!==paperExamRowContext(form))return aToast('احفظ بيانات الامتحان أولًا لتحديث قائمة الطلاب.');
+    paperExamState.saving=true;guard?.pending(root,true);const button=document.getElementById('savePaperExamGrades');button.disabled=true;
+    try{const result=await window.MFCloud.savePaperExamGradesAdmin({...paperExamFields(form),results:selected});guard?.commit(root,submitted);aToast(`تم حفظ ${result.saved} نتيجة في السجلات الرسمية.`);}catch(error){aToast(adminActionErrorMessage(error,'تعذر حفظ درجات الامتحان الورقي.'));}finally{guard?.pending(root,false);paperExamState.saving=false;button.disabled=false;}
   });
 }
 function renderPaperExamPanel(showLauncher=true){
@@ -1447,10 +1639,32 @@ function renderPaperExamPanel(showLauncher=true){
   const ex=paperExamState.exam||{},ctx=adminWorkspaceContext(),groups=['كل المجموعات',...groupOptions()];
   return `<section class="card paper-exam-panel-v7002"><h3>${paperExamState.examId?'درجات الامتحان الورقي':'إنشاء امتحان ورقي'}</h3><form id="paperExamForm"><div class="exam-meta-grid"><label class="field">اسم الامتحان<input name="title" required maxlength="200" value="${safe(ex.title||'')}"></label><label class="field">تاريخ الامتحان<input name="examDate" type="date" required value="${safe(ex.examDate||'')}"></label><label class="field">الدرجة النهائية<input name="totalScore" type="number" required min="1" max="10000" step="any" value="${safe(ex.totalScore||20)}"></label><label class="field">المسار<select name="grade">${['كل المسارات',...GRADES].map(value=>`<option ${value===(ex.grade||'كل المسارات')?'selected':''}>${safe(value)}</option>`).join('')}</select></label><label class="field">المجموعة<select name="group">${groups.map(value=>`<option ${value===(ex.group||'كل المجموعات')?'selected':''}>${safe(value)}</option>`).join('')}</select></label><label class="field">العام الدراسي<input name="academicYear" required pattern="20[0-9]{2}/20[0-9]{2}" value="${safe(ex.academicYear||ctx.academicYear)}"></label><label class="field">الترم<select name="term"><option ${String(ex.term||ctx.term)==='الترم الأول'?'selected':''}>الترم الأول</option><option ${ex.term==='الترم الثاني'?'selected':''}>الترم الثاني</option></select></label><label class="field"><input name="required" type="checkbox" ${ex.required!==false?'checked':''}> مطلوب (ألغِ الاختيار للنشاط فقط)</label></div><button type="submit" class="btn primary">${paperExamState.examId?'تحديث بيانات الامتحان':'إنشاء وتحديد الطلاب'}</button></form><div id="paperExamStudents"></div></section>`;
 }
+window.closePaperExamEditor=function(){paperExamState.open=false;paperExamState.examId='';paperExamState.exam=null;document.querySelector('.paper-exam-panel-v7002')?.remove();};
 window.renderPaperExamPanel=renderPaperExamPanel;
 window.bindPaperExamPanel=bindPaperExamPanel;
-window.openPaperExamGrades=function(id=''){paperExamState.open=true;paperExamState.examId=id;paperExamState.exam=id?(adminData.exams||[]).find(row=>row.id===id&&row.assessmentMode==='paper')||null:null;(window.renderExams||renderExams)();};
-function bindPaperExamPanel(){const form=document.getElementById('paperExamForm');if(!form)return;form.addEventListener('submit',async event=>{event.preventDefault();if(paperExamState.saving)return;paperExamState.saving=true;const button=form.querySelector('button[type=submit]');button.disabled=true;try{const fields=paperExamFields(form),result=await window.MFCloud.savePaperExamGradesAdmin({...fields,results:[]});paperExamState.examId=result.examId;paperExamState.exam=fields;aToast('تم إنشاء الامتحان الورقي؛ سجّل الدرجات أو الغياب أدناه.');paperExamStudentRows();}catch(error){aToast(adminActionErrorMessage(error,'تعذر إنشاء الامتحان الورقي.'));}finally{paperExamState.saving=false;button.disabled=false;}});paperExamStudentRows();}
+window.openPaperExamGrades=function(id=''){if(!requestAdminEditorLeave())return;paperExamState.open=true;paperExamState.examId=id;paperExamState.exam=id?(adminData.exams||[]).find(row=>row.id===id&&row.assessmentMode==='paper')||null:null;(window.renderExams||renderExams)();};
+function bindPaperExamPanel(){
+  const form=document.getElementById('paperExamForm');if(!form)return;
+  const root=form.closest?.('.paper-exam-panel-v7002'),guard=window.TMAssessmentEditorGuard;
+  if(!root)return;
+  paperExamStudentRows();guard?.begin(root,'paper');
+  root.addEventListener('input',()=>guard?.changed(root));root.addEventListener('change',()=>guard?.changed(root));
+  form.addEventListener('submit',async event=>{
+    event.preventDefault();if(paperExamState.saving)return;
+    const box=document.getElementById('paperExamStudents'),submitted=guard?.capture(form),wasNew=!paperExamState.examId;
+    const refresh=wasNew||box.dataset.rowContext!==paperExamRowContext(form);
+    if(!wasNew&&refresh&&guard?.tailDirty(root,form)&&!window.confirm('تغيير بيانات الطلاب هيمسح الدرجات غير المحفوظة. تكمّل؟'))return;
+    paperExamState.saving=true;guard?.pending(root,true);const button=form.querySelector('button[type=submit]');button.disabled=true;
+    try{
+      const fields=paperExamFields(form),result=await window.MFCloud.savePaperExamGradesAdmin({...fields,results:[]});
+      paperExamState.examId=result.examId;paperExamState.exam=fields;
+      if(refresh)paperExamStudentRows();if(wasNew)button.textContent='تحديث بيانات الامتحان';
+      guard?.commitPart(root,form,submitted,refresh);
+      aToast(wasNew?'تم إنشاء الامتحان الورقي؛ سجّل الدرجات أو الغياب أدناه.':'تم تحديث بيانات الامتحان الورقي.');
+    }catch(error){aToast(adminActionErrorMessage(error,'تعذر إنشاء الامتحان الورقي.'));}
+    finally{guard?.pending(root,false);paperExamState.saving=false;button.disabled=false;}
+  });
+}
 function renderExams(){fresh();const attempts=(adminData.examAttempts||[]).slice().reverse(),pending=attempts.filter(a=>window.TMResults.isExamGradePending(a)),gradeRows=examGradeRows();window.__adminExamGradeRows=gradeRows;content(`<div class="section-head compact-admin-head"><div><span class="kicker"><span data-icon="clipboard"></span> الاختبارات</span><h2 class="section-title">إنشاء امتحان</h2><p class="section-desc">اكتب السؤال وأربع إجابات، ثم اختار الإجابة الصحيحة للتصحيح التلقائي.</p></div></div>${renderPaperExamPanel(true)}<div class="exam-admin-layout"><form id="examForm" class="card exam-builder-form"><div class="exam-meta-grid"><div class="field"><label>اسم الامتحان</label><input name="title" required placeholder="مثال: امتحان الوحدة الأولى"></div><div class="field"><label>المسار</label><select name="grade"><option>كل المسارات</option>${GRADES.map(g=>`<option>${safe(g)}</option>`).join('')}</select></div><div class="field"><label>المدة بالدقائق</label><input name="duration" type="number" min="1" value="20"></div></div><div class="exam-message-grid"><div class="field"><label>تعليمات للطلاب</label><textarea name="instructions" rows="2" maxlength="2000" placeholder="مثال: اقرأ كل سؤال جيدًا"></textarea></div><div class="field exam-encouragement-field"><label>رسالة تشجيع تظهر للطالب</label><textarea name="encouragement" rows="2" maxlength="300" placeholder="مثال: حل يا بطل، ركّز وأنا مستني تفرّحني"></textarea></div></div><label class="exam-pdf-upload"><span><b>ملف PDF اختياري</b><small>يمكن إرفاق ملف مع الأسئلة بحجم أقصى 15MB.</small></span><input name="pdfFile" type="file" accept="application/pdf,.pdf"></label><textarea name="text" hidden></textarea><div class="exam-builder-title"><div><h3>الأسئلة</h3><small>كل سؤال له أربع اختيارات وإجابة صحيحة.</small></div><button class="btn ghost" type="button" onclick="addExamQuestion()">+ إضافة سؤال</button></div><div id="examQuestionsBuilder" class="exam-questions-builder">${examBuilderCard(0)}</div><label class="option-card"><input type="checkbox" name="allowRetake" value="true"> السماح للطالب بإعادة الامتحان</label><label class="option-card"><input type="checkbox" name="revealCorrectAnswersAfterGrading" value="true" checked> إظهار نموذج الإجابة للطالب بعد التصحيح فقط</label><button class="btn primary full-width" type="submit"><span data-icon="clipboard"></span> حفظ ونشر الامتحان</button></form><aside class="card compact-exam-list"><h3>الاختبارات الحالية</h3>${adminData.exams.map(e=>`<div class="mobile-row"><div><b>${safe(e.title)}</b><small>${safe(e.grade)} · ${e.assessmentMode==='paper'?'ورقي':`${safe(e.duration)} دقيقة · ${safe(e.questionCount||0)} سؤال`}</small></div>${e.assessmentMode==='paper'?`<button type="button" class="small-btn" ${renderActionAttrs("openPaperExamGrades",[String((e.id)??'')])}>الدرجات</button>`:''}${e.pdfUrl?`<a class="small-btn" href="${safe(httpsFileUrl(e.pdfUrl))}" target="_blank">PDF</a>`:''}<button type="button" class="small-btn danger" ${renderActionAttrs("deleteItem",["exams",String((e.id)??'')])}>حذف</button></div>`).join('')||'<p class="section-desc">لا توجد اختبارات بعد.</p>'}</aside></div><details class="card admin-collapsible" ${pending.length?'open':''}><summary>محاولات تحتاج تصحيح <span class="badge warn">${pending.length}</span></summary>${pending.map(examAttemptRowHTML).join('')||'<p class="section-desc">لا توجد محاولات معلقة.</p>'}</details><details class="card admin-collapsible"><summary>كل المحاولات والنتائج <span class="badge">${attempts.length}</span></summary>${attempts.map(examAttemptRowHTML).join('')||'<p class="section-desc">لا توجد محاولات.</p>'}</details><details class="card admin-collapsible"><summary>درجات الطلاب وإرسال واتساب</summary>${gradeRows.map(examGradeRowHTML).join('')||'<p class="section-desc">لا توجد درجات بعد.</p>'}</details>`);const form=document.getElementById('examForm');form.addEventListener('submit',event=>{const text=serializeExamQuestions(),count=document.querySelectorAll('[data-exam-question]').length;if(!text||text.split('\n\n').length!==count){event.preventDefault();event.stopImmediatePropagation();return aToast('كمّل السؤال والاختيارات وحدد الإجابة الصحيحة لكل سؤال');}form.elements.text.value=text;},true);bindPaperExamPanel();hydrateIcons();}
 function bindAdminGradeGroupPicker(){
   const form=document.getElementById('addStudentForm'),grade=form?.elements?.grade,group=form?.elements?.group;
@@ -1464,15 +1678,55 @@ function bindAdminGradeGroupPicker(){
 }
 let motivationRankingEpoch=0;
 const motivationCongratulations=new Map();
-async function refreshMotivationAdminRanking(){
-  const box=document.getElementById('motivationAdminRanking');if(!box)return;
-  const epoch=++motivationRankingEpoch;motivationCongratulations.clear();
-  const context=adminWorkspaceContext(),grade=document.getElementById('motivationAdminGrade')?.value||GRADES[0];
-  box.onclick=event=>{const button=event.target.closest('[data-motivation-congratulate]');if(button)openMotivationCongratulations(button.dataset.motivationCongratulate);};
-  box.innerHTML='<div class="portal-loading"><span></span><b>جارٍ تحميل ترتيب الشهر…</b></div>';
-  try{const rows=await window.MFCloud.getMotivationLeaderboardAdmin({academicYear:context.academicYear,month:context.month,grade}),improved=rows.filter(row=>Number(row.scoreDelta)>0).length,follow=rows.filter(row=>row.level!=='بيانات غير كافية'&&Number(row.score)<60).length;if(epoch!==motivationRankingEpoch||!box.isConnected)return;for(const row of rows)if(Number(row.rank)<=3&&row.level!=='بيانات غير كافية')motivationCongratulations.set(String(row.studentCode),{...row,academicYear:context.academicYear,month:context.month,grade});box.innerHTML=rows.length?`<div class="motivation-dashboard-grid"><article><small>طلاب نشطون</small><b>${rows.length}</b></article><article><small>تحسنوا</small><b>${improved}</b></article><article><small>يحتاجون متابعة</small><b>${follow}</b></article><article><small>متوسط التقييم</small><b>${rows.some(row=>row.level!=='بيانات غير كافية')?`${Math.round(rows.filter(row=>row.level!=='بيانات غير كافية').reduce((sum,row)=>sum+Number(row.score||0),0)/rows.filter(row=>row.level!=='بيانات غير كافية').length)}%`:'—'}</b></article></div>`+rows.map(row=>`<article><span class="leaderboard-rank">${safe(row.rank)}</span><div><b>${safe(row.studentName)}</b><small>${safe(row.grade)} · ${safe(row.group||'بدون مجموعة')} · ${safe(row.level||'')}</small><div class="motivation-achievements">${(row.achievements||[]).slice(0,2).map(item=>`<span class="badge good">${safe(item)}</span>`).join('')}${row.scoreDelta!==null&&row.scoreDelta!==undefined?`<span class="badge ${Number(row.scoreDelta)>=0?'good':'danger'}">تغير ${Number(row.scoreDelta)>=0?'+':''}${safe(row.scoreDelta)}</span>`:''}</div></div><strong>${safe(row.score)}% <small>بونص ${Number(row.motivationBonus||0)>=0?'+':''}${safe(row.motivationBonus||0)}</small></strong><button class="small-btn ghost" type="button" ${renderActionAttrs("editStudent",[String((row.studentCode)??'')])}>السجل</button>${Number(row.rank)<=3&&row.level!=='بيانات غير كافية'?`<button class="small-btn primary" type="button" data-motivation-congratulate="${safe(row.studentCode)}"><span data-icon="send"></span> تهنئة واتساب</button>`:''}</article>`).join(''):'<div class="portal-empty"><h3>لا يوجد ترتيب لهذا الصف في الفترة المختارة</h3><p>يظهر الطلاب بعد تسجيل حضور أو درجة أو واجب أو عملي.</p></div>';}
-  catch(error){if(epoch!==motivationRankingEpoch||!box.isConnected)return;box.innerHTML=`<div class="portal-empty"><h3>تعذر تحميل الترتيب</h3><p>${safe(adminActionErrorMessage(error,'حاول مرة أخرى.'))}</p></div>`;}
+function parseMotivationPoints(value){
+  if(typeof value!=='string')return null;
+  const normalized=toEnglishDigits(value).replace(/\u2212/g,'-');
+  if(!/^-?[0-9]+$/.test(normalized))return null;
+  const points=Number(normalized);
+  return Number.isSafeInteger(points)&&points!==0&&Math.abs(points)<=1000?points:null;
 }
+function motivationRankCard(row){
+  const metric=(label,value)=>`<span><small>${label}</small><b>${Number.isFinite(value)?safe(value)+'%':'—'}</b></span>`;
+  return `<article class="motivation-rank-card">
+    <div class="motivation-rank-head"><span class="leaderboard-rank">${safe(row.rank)}</span>
+      <div><b>${safe(row.studentName)}</b><small>${safe(row.grade)} · ${safe(row.group||'بدون مجموعة')} · ${safe(row.level||'')}</small></div>
+      <strong>${row.level==='بيانات غير كافية'?'—':safe(row.score)+'%'}</strong></div>
+    <details class="motivation-breakdown"><summary>تفاصيل التقييم</summary>
+      <div class="motivation-metrics">${metric('الحضور',row.attendancePct)}${metric('الامتحانات',row.gradePct)}${metric('تسليم الواجب',row.homeworkPct)}${metric('درجة الواجب',row.homeworkGradePct)}${metric('العملي',row.recitationPct)}</div>
+      <small>بونص ${safe(row.motivationBonus||0)} · خصومات ${safe(row.penaltyTotal||0)}</small>
+      <div class="motivation-achievements">${(row.achievements||[]).map(item=>`<span class="badge good">${safe(item)}</span>`).join('')}</div>
+    </details>
+    <div class="motivation-rank-actions"><button class="small-btn ghost" type="button" ${renderActionAttrs("editStudent",[String(row.studentCode)])}>السجل</button>
+    ${Number(row.rank)<=3&&row.level!=='بيانات غير كافية'?`<button class="small-btn primary" type="button" data-motivation-congratulate="${safe(row.studentCode)}">تهنئة واتساب</button>`:''}</div>
+  </article>`;
+}
+let motivationRankingSearchTimer;
+async function loadMotivationRankingPage(append=false){
+  const box=document.getElementById('motivationAdminRanking');if(!box)return;
+  const epoch=++motivationRankingEpoch,context=adminWorkspaceContext(),grade=document.getElementById('motivationAdminGrade')?.value||GRADES[0];
+  const search=document.getElementById('motivationRankSearch')?.value||'',list=document.getElementById('motivationRankList'),summary=document.getElementById('motivationRankSummary'),more=document.getElementById('motivationRankMore'),status=document.getElementById('motivationRankStatus');
+  if(!list||!summary||!more||!status)return;
+  const offset=append?Number(more.dataset.offset):0;
+  if(append&&!offset)return;
+  if(!append){motivationCongratulations.clear();list.innerHTML='';summary.innerHTML='';}
+  document.getElementById('motivationRankRetry').hidden=true;more.hidden=true;status.textContent='جارٍ تحميل الترتيب…';
+  try{
+    const result=await window.MFCloud.getMotivationLeaderboardAdmin({academicYear:context.academicYear,month:context.month,grade,view:'page',search,offset,limit:25,revision:append?more.dataset.revision:''});
+    if(epoch!==motivationRankingEpoch||!box.isConnected)return;
+    const rows=Array.isArray(result)?result:result.rows;
+    const totals=Array.isArray(result)?{total:rows.length,improved:rows.filter(r=>Number(r.scoreDelta)>0).length,followUp:rows.filter(r=>r.level!=='بيانات غير كافية'&&r.score<60).length,average:null}:result.summary;
+    for(const row of rows)if(Number(row.rank)<=3&&row.level!=='بيانات غير كافية')motivationCongratulations.set(String(row.studentCode),{...row,academicYear:context.academicYear,month:context.month,grade});
+    summary.innerHTML=[['طلاب نشطون',totals.total],['تحسنوا',totals.improved],['يحتاجون متابعة',totals.followUp],['متوسط التقييم',totals.average===null?'—':totals.average+'%']].map(([label,value])=>`<article><small>${label}</small><b>${safe(value)}</b></article>`).join('');
+    list.insertAdjacentHTML('beforeend',rows.map(motivationRankCard).join(''));
+    status.textContent=rows.length?'':search?'مفيش نتائج مطابقة للبحث.':'لا يوجد ترتيب للفترة المختارة.';
+    more.dataset.revision=Array.isArray(result)?'':result.revision;more.dataset.offset=Array.isArray(result)?'':String(result.nextOffset??'');more.hidden=!more.dataset.offset;
+  }catch(error){if(epoch!==motivationRankingEpoch||!box.isConnected)return;
+    if(append&&String(error?.code||'').includes('failed-precondition')){refreshMotivationAdminRanking();return;}
+    status.textContent=adminActionErrorMessage(error,'تعذر تحميل الترتيب.');more.dataset.offset=String(offset);more.hidden=!append;
+    document.getElementById('motivationRankRetry').hidden=false;
+  }
+}
+function refreshMotivationAdminRanking(){return loadMotivationRankingPage(false);}
 function openMotivationCongratulations(code){
   const row=motivationCongratulations.get(String(code)),context=adminWorkspaceContext(),grade=document.getElementById('motivationAdminGrade')?.value;
   if(!row||row.academicYear!==context.academicYear||row.month!==context.month||row.grade!==grade)return aToast('الترتيب اتغير؛ حدّث ترتيب الشهر أولًا.');
@@ -1488,17 +1742,26 @@ function openMotivationCongratulations(code){
 }
 function renderMotivationAdmin(){
   const context=adminWorkspaceContext(),students=(adminData.students||[]).filter(student=>student.active!==false).map(normalizeStudent).sort((a,b)=>a.name.localeCompare(b.name,'ar'));
-  content(`<div class="section-head"><div><span class="kicker"><span data-icon="star"></span> التحفيز الشهري</span><h2 class="section-title">التحفيز والترتيب العادل</h2><p class="section-desc">تقييم شهري من الامتحانات والحضور والواجبات والتطبيق العملي، مع إنجازات وتحسن وخصومات واضحة.</p></div><button type="button" id="freezeMotivationMonth" class="btn ghost">تثبيت وأرشفة الشهر</button></div><div class="motivation-admin-layout"><form id="motivationQuickForm" class="card grid"><div class="grid grid-2"><label class="field"><span>الطالب</span><select name="studentCode" required><option value="">اختر الطالب</option>${students.map(student=>`<option value="${safe(student.studentCode)}">${safe(student.name)} — ${safe(student.grade)}</option>`).join('')}</select></label><label class="field"><span>النقاط أو البونص</span><input name="points" type="number" inputmode="numeric" min="-1000" max="1000" step="1" required placeholder="مثال: 5"></label></div><label class="field"><span>السبب</span><select name="reason" required><option value="">اختر السبب</option><option>مشاركة داخل الحصة</option><option>حضور منتظم</option><option>تفوق في الامتحان</option><option>حل الواجب</option><option>التطبيق العملي</option><option>الالتزام والسلوك</option><option>مساعدة الزملاء</option><option>بونص إضافي</option></select></label><label class="field"><span>ملاحظة اختيارية</span><textarea name="notes" maxlength="800" rows="3"></textarea></label><div class="form-state" id="motivationQuickState" aria-live="polite"></div><button class="btn primary" type="submit"><span data-icon="star"></span> إضافة النقاط وتحديث الترتيب</button><small>فترة العمل: ${safe(context.academicYear)} · ${safe(context.month)}. استخدم رقمًا سالبًا للخصم.</small></form><section class="card motivation-ranking-panel"><div class="student-panel-title"><div><span class="kicker">الترتيب المباشر</span><h3>طلاب الشهر المتميزون</h3></div><select id="motivationAdminGrade">${GRADES.map(grade=>`<option>${safe(grade)}</option>`).join('')}</select></div><div id="motivationAdminRanking" class="motivation-admin-ranking"></div></section></div><form id="motivationConfigForm" class="card"><div class="student-panel-title"><div><span class="kicker">معادلة التقييم</span><h3>الأوزان والخصومات</h3></div><button class="btn primary" type="submit">حفظ المعادلة</button></div><div class="motivation-config-grid" id="motivationConfigFields"></div><div class="form-state" id="motivationConfigState"></div></form>`);
+  content(`<div class="section-head"><div><span class="kicker"><span data-icon="star"></span> التحفيز الشهري</span><h2 class="section-title">التحفيز والترتيب العادل</h2><p class="section-desc">تقييم شهري من الامتحانات والحضور والواجبات والتطبيق العملي، مع إنجازات وتحسن وخصومات واضحة.</p></div><button type="button" id="freezeMotivationMonth" class="btn ghost">تثبيت وأرشفة الشهر</button></div><div class="motivation-admin-layout"><details class="card motivation-points"><summary>إضافة أو خصم نقاط</summary><form id="motivationQuickForm" class="card grid"><div class="grid grid-2"><label class="field"><span>الطالب</span><select name="studentCode" required><option value="">اختر الطالب</option>${students.map(student=>`<option value="${safe(student.studentCode)}">${safe(student.name)} — ${safe(student.grade)}</option>`).join('')}</select></label><label class="field"><span>النقاط أو البونص</span><input name="points" type="text" inputmode="text" data-signed-integer required placeholder="مثال: 5"></label></div><label class="field"><span>السبب</span><select name="reason" required><option value="">اختر السبب</option><option>مشاركة داخل الحصة</option><option>حضور منتظم</option><option>تفوق في الامتحان</option><option>حل الواجب</option><option>التطبيق العملي</option><option>الالتزام والسلوك</option><option>مساعدة الزملاء</option><option>بونص إضافي</option></select></label><label class="field"><span>ملاحظة اختيارية</span><textarea name="notes" maxlength="800" rows="3"></textarea></label><div class="form-state" id="motivationQuickState" aria-live="polite"></div><button class="btn primary" type="submit"><span data-icon="star"></span> إضافة النقاط وتحديث الترتيب</button><small>فترة العمل: ${safe(context.academicYear)} · ${safe(context.month)}. استخدم رقمًا سالبًا للخصم.</small></form></details><section class="card motivation-ranking-panel"><div class="student-panel-title"><div><span class="kicker">الترتيب المباشر</span><h3>طلاب الشهر المتميزون</h3></div><select id="motivationAdminGrade">${GRADES.map(grade=>`<option>${safe(grade)}</option>`).join('')}</select></div><div id="motivationAdminRanking" class="motivation-admin-ranking">
+    <label class="field"><span>بحث بالاسم أو الكود أو المجموعة</span><input id="motivationRankSearch" type="search" autocomplete="off" placeholder="ابحث عن طالب"></label>
+    <div id="motivationRankSummary" class="motivation-dashboard-grid"></div><div id="motivationRankList" class="motivation-rank-list"></div>
+    <p id="motivationRankStatus" role="status" aria-live="polite"></p><button id="motivationRankRetry" class="btn ghost" type="button" hidden>إعادة المحاولة</button><button id="motivationRankMore" class="btn ghost" type="button" hidden>عرض المزيد</button></div></section></div><details class="card motivation-settings"><summary>إعدادات التقييم والخصومات</summary><form id="motivationConfigForm"><div class="student-panel-title"><div><span class="kicker">معادلة التقييم</span><h3>الأوزان والخصومات</h3></div><button class="btn primary" type="submit">حفظ المعادلة</button></div><div class="motivation-config-grid" id="motivationConfigFields"></div><div class="form-state" id="motivationConfigState"></div></form></details>`);
   const form=document.getElementById('motivationQuickForm'),state=document.getElementById('motivationQuickState');
-  form.onsubmit=async event=>{event.preventDefault();const values=Object.fromEntries(new FormData(form).entries()),points=Number(values.points),button=form.querySelector('[type="submit"]');if(!Number.isInteger(points)||points===0){state.className='form-state error';state.textContent='اكتب عدد نقاط صحيحًا لا يساوي صفرًا.';return;}const fingerprint=JSON.stringify([values.studentCode,context.academicYear,context.month,points,values.reason,values.notes]);if(form.dataset.motivationFingerprint!==fingerprint){form.dataset.motivationFingerprint=fingerprint;form.dataset.motivationRequestId=`motivation-${Date.now()}-${Math.random().toString(36).slice(2)}`;}button.disabled=true;button.classList.add('is-loading');state.className='form-state loading';state.textContent='جارٍ تسجيل النقاط وتحديث الترتيب…';try{await window.MFCloud.addStudentMotivationPoints({studentCode:values.studentCode,academicYear:context.academicYear,month:context.month,points,reason:values.reason,notes:values.notes,requestId:form.dataset.motivationRequestId});delete form.dataset.motivationRequestId;delete form.dataset.motivationFingerprint;state.className='form-state success';state.textContent='تم تسجيل النقاط وتحديث ترتيب المنصة.';form.elements.points.value='';form.elements.notes.value='';await refreshMotivationAdminRanking();}catch(error){state.className='form-state error';state.textContent=adminActionErrorMessage(error,'تعذر تسجيل النقاط.');}finally{button.disabled=false;button.classList.remove('is-loading');}};
+  form.onsubmit=async event=>{event.preventDefault();const values=Object.fromEntries(new FormData(form).entries()),points=parseMotivationPoints(values.points),button=form.querySelector('[type="submit"]');if(points===null){state.className='form-state error';state.textContent='اكتب عدد نقاط صحيحًا لا يساوي صفرًا.';return;}const fingerprint=JSON.stringify([values.studentCode,context.academicYear,context.month,points,values.reason,values.notes]);if(form.dataset.motivationFingerprint!==fingerprint){form.dataset.motivationFingerprint=fingerprint;form.dataset.motivationRequestId=`motivation-${Date.now()}-${Math.random().toString(36).slice(2)}`;}button.disabled=true;button.classList.add('is-loading');state.className='form-state loading';state.textContent='جارٍ تسجيل النقاط وتحديث الترتيب…';try{await window.MFCloud.addStudentMotivationPoints({studentCode:values.studentCode,academicYear:context.academicYear,month:context.month,points,reason:values.reason,notes:values.notes,requestId:form.dataset.motivationRequestId});delete form.dataset.motivationRequestId;delete form.dataset.motivationFingerprint;state.className='form-state success';state.textContent='تم تسجيل النقاط وتحديث ترتيب المنصة.';form.elements.points.value='';form.elements.notes.value='';await refreshMotivationAdminRanking();}catch(error){state.className='form-state error';state.textContent=adminActionErrorMessage(error,'تعذر تسجيل النقاط.');}finally{button.disabled=false;button.classList.remove('is-loading');}};
   const configForm=document.getElementById('motivationConfigForm'),configBox=document.getElementById('motivationConfigFields'),configState=document.getElementById('motivationConfigState'),configLabels={exams:'الامتحانات',attendance:'الحضور',homeworkCompletion:'تسليم الواجب',homeworkGrade:'درجة الواجب',practical:'التطبيق العملي',teacherBonus:'حد بونص المستر',absence:'خصم الغياب',consecutiveAbsence:'خصم غياب حصتين',missedExam:'خصم غياب الامتحان',missingHomework:'خصم الواجب الناقص',lateHomework:'خصم الواجب المتأخر'};
   window.MFCloud.getMotivationSettingsAdmin().then(config=>{configBox.innerHTML=['weights','penalties'].flatMap(section=>Object.entries(config[section]||{}).map(([key,value])=>`<label class="field"><span>${safe(configLabels[key]||key)}</span><input type="number" min="0" max="100" step="1" name="${section}.${key}" value="${safe(value)}"></label>`)).join('');}).catch(error=>{configState.textContent=adminActionErrorMessage(error,'تعذر تحميل المعادلة.');});
   configForm.onsubmit=async event=>{event.preventDefault();const values=Object.fromEntries(new FormData(configForm).entries()),payload={weights:{},penalties:{}};Object.entries(values).forEach(([key,value])=>{const [section,name]=key.split('.');payload[section][name]=Number(value);});configState.textContent='جارٍ الحفظ…';try{await window.MFCloud.saveMotivationSettingsAdmin(payload);configState.className='form-state success';configState.textContent='تم حفظ المعادلة وتحديث الترتيب.';await refreshMotivationAdminRanking();}catch(error){configState.className='form-state error';configState.textContent=adminActionErrorMessage(error,'تعذر حفظ المعادلة.');}};
   document.getElementById('freezeMotivationMonth').onclick=async event=>{event.currentTarget.disabled=true;try{await window.MFCloud.freezeLeaderboardMonthAdmin({academicYear:context.academicYear,month:context.month});aToast('تم تثبيت وأرشفة ترتيب الشهر.');}catch(error){aToast(adminActionErrorMessage(error,'تعذر أرشفة الشهر.'));}finally{event.currentTarget.disabled=false;}};
-  document.getElementById('motivationAdminGrade').onchange=refreshMotivationAdminRanking;refreshMotivationAdminRanking();hydrateIcons();
+  const ranking=document.getElementById('motivationAdminRanking');
+  ranking.onclick=event=>{const button=event.target.closest('[data-motivation-congratulate]');if(button)openMotivationCongratulations(button.dataset.motivationCongratulate);};
+  document.getElementById('motivationRankSearch').oninput=()=>{clearTimeout(motivationRankingSearchTimer);++motivationRankingEpoch;motivationRankingSearchTimer=setTimeout(()=>refreshMotivationAdminRanking(),300);};
+  document.getElementById('motivationRankMore').onclick=()=>loadMotivationRankingPage(true);
+  document.getElementById('motivationRankRetry').onclick=()=>refreshMotivationAdminRanking();
+  document.getElementById('motivationAdminGrade').onchange=()=>{clearTimeout(motivationRankingSearchTimer);refreshMotivationAdminRanking();};refreshMotivationAdminRanking();hydrateIcons();
 }
 const adminSectionAssetRequests=new Map();
 function renderSection(){
+  if(window.TMAssessmentEditorGuard?.active())return;
   if(window.__tmAdminHydrating){content('<div class="card" role="status"><b>جارٍ تحميل بيانات مساحة العمل…</b><p class="section-desc">القائمة والأوامر متاحة، وسيظهر القسم عند اكتمال البيانات.</p></div>');return;}
   if(window.__tmLoadAdminSectionAssets&&!window.__tmAdminSectionAssetsReady(currentSection)){
     const section=currentSection;content('<div class="card" role="status" data-admin-assets-loading>جارٍ تجهيز أدوات هذا القسم…</div>');
@@ -1520,7 +1783,25 @@ function renderSection(){
     const missing=(sectionCollections[currentSection]||[]).filter(key=>!adminContentLoadedCollections.has(key));
     if(missing.length){
       adminContentReady=false;content('<div class="card" role="status" data-admin-content-loading>جاري تحميل محتوى القسم…</div>');
-      if(!adminContentPromise)adminContentPromise=window.MFCloud.loadStaffContent({collections:missing}).then(data=>{for(const key of missing){adminData[key]=data[key]||[];adminContentLoadedCollections.add(key);}adminContentReady=true;saveData(adminData);}).catch(error=>{console.warn('admin-content-load',error);if(document.querySelector('[data-admin-content-loading]'))content('<div class="card">تعذر تحميل المحتوى. أعد فتح القسم للمحاولة.</div>');}).finally(()=>{adminContentPromise=null;if(adminContentReady&&document.querySelector('[data-admin-content-loading]'))renderSection();});
+      const section=currentSection;
+      if(!adminContentWaiters.has(section)){
+        const ticket=adminContentRequests.ticket();
+        const pending=adminContentRequests.loadMany(missing,keys=>window.MFCloud.loadStaffContent({collections:keys}).then(data=>{
+          if(!adminContentRequests.isCurrent(ticket))return {};
+          const key=keys[0];
+          adminData[key]=data[key]||[];adminContentLoadedCollections.add(key);
+          saveData(adminData);return data;
+        })).then(()=>{
+          if(!adminContentRequests.isCurrent(ticket))return;
+          adminContentReady=true;
+          if(currentSection===section&&document.querySelector('[data-admin-content-loading]'))renderSection();
+        }).catch(error=>{
+          if(!adminContentRequests.isCurrent(ticket))return;
+          console.warn('admin-content-load',error);
+          if(currentSection===section&&document.querySelector('[data-admin-content-loading]'))content('<div class="card">تعذر تحميل المحتوى. أعد فتح القسم للمحاولة.</div>');
+        }).finally(()=>{if(adminContentWaiters.get(section)===pending)adminContentWaiters.delete(section);});
+        adminContentWaiters.set(section,pending);adminContentPromise=pending;
+      }
       return;
     }
   } 
@@ -1544,17 +1825,19 @@ function renderSection(){
 function exportCSV(name, rows){const csv=rows.map(r=>r.map(v=>`"${String(v??'').replace(/"/g,'""')}"`).join(',')).join('\n'); const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv'})); a.download=name; a.click();}
 window.exportBookingsCSV=function(){exportCSV('bookings.csv',[['code','name','grade','month','group','parentPhone','status'],...adminData.bookings.map(b=>[b.code,b.name,b.grade,b.month,b.group,b.parentPhone,b.status])]);};
 
-function initAdmin(){const requested=new URLSearchParams(location.search).get('section'),resolvedSection=adminLegacySectionAliases[requested]||requested;if(adminSections.some(([id])=>id===resolvedSection))currentSection=resolvedSection;setupTheme();hydrateIcons();tryOfflineStaffWorkspace();if(!window.__offlineAttendanceEventsBound){window.addEventListener('online',()=>{if(window.__adminOfflineMode){location.reload();return;}attendanceCloudDate='';attendanceCloudError=null;if(currentSection==='attendance')renderAttendance();syncOfflineAttendanceNow();window.refreshAdminAttentionAlerts?.(true);});window.addEventListener('offline',()=>{tryOfflineStaffWorkspace();});navigator.serviceWorker?.addEventListener?.('message',event=>{if(event.data?.type==='SYNC_OFFLINE_ATTENDANCE')syncOfflineAttendanceNow(true);});window.__offlineAttendanceEventsBound=true;}}
-window.__tmAdminBootstrapStart=async function(profile,preparedShell){if(window.__tmAdminBundleState&&window.__tmAdminBundleState!=='ready')throw new Error('ملفات الإدارة غير مكتملة؛ حدّث الصفحة.');currentStaff=profile;window.__adminOfflineMode=false;window.__adminOfflineCapability=null;if(window.MFCloud?.auth?.currentUser?.uid!==profile.uid)throw new Error('انتهت جلسة الإدارة قبل فتح اللوحة.');
-  window.__tmAdminHydrating=true;renderAdmin();
-  try{await reloadFromCloud(preparedShell);if(window.MFCloud?.auth?.currentUser?.uid!==profile.uid)throw new Error('انتهت جلسة الإدارة قبل فتح اللوحة.');}
-  catch(error){document.getElementById('adminContent').textContent='تعذر تحميل بيانات الإدارة. حدّث الصفحة وحاول مرة أخرى.';throw error;}
+function initAdmin(){const resolveRoute=()=>adminRouteRegistry.resolve(location.href);currentSection=resolveRoute();if(!window.__tmAdminHistoryBound){adminRouteHistory.start();const restore=()=>adminRouteHistory.restore();window.addEventListener('popstate',restore);window.addEventListener('hashchange',restore);window.__tmAdminHistoryBound=true;}setupTheme();hydrateIcons();tryOfflineStaffWorkspace();if(!window.__offlineAttendanceEventsBound){window.addEventListener('online',()=>{if(window.__adminOfflineMode){location.reload();return;}attendanceCloudDate='';attendanceCloudError=null;if(currentSection==='attendance')renderAttendance();syncOfflineAttendanceNow();window.refreshAdminAttentionAlerts?.(true);});window.addEventListener('offline',()=>{tryOfflineStaffWorkspace();});navigator.serviceWorker?.addEventListener?.('message',event=>{if(event.data?.type==='SYNC_OFFLINE_ATTENDANCE')syncOfflineAttendanceNow(true);});window.__offlineAttendanceEventsBound=true;}}
+window.__tmAdminBootstrapStart=async function(profile,preparedShell){if(window.__tmAdminBundleState&&window.__tmAdminBundleState!=='ready')throw new Error('ملفات الإدارة غير مكتملة؛ حدّث الصفحة.');adminRosterState.session(profile.uid);currentStaff=profile;clearInterval(window.__tmRosterCheckTimer);window.__tmRosterCheckTimer=setInterval(()=>verifyRetainedStudents(),60000);window.__adminOfflineMode=false;window.__adminOfflineCapability=null;if(window.MFCloud?.auth?.currentUser?.uid!==profile.uid)throw new Error('انتهت جلسة الإدارة قبل فتح اللوحة.');
+  window.__tmAdminHydrating=true;performance.mark?.('tm-admin-authenticated');
+  try{await reloadFromCloud(preparedShell);performance.mark?.('tm-admin-critical-data-ready');if(window.MFCloud?.auth?.currentUser?.uid!==profile.uid)throw new Error('انتهت جلسة الإدارة قبل فتح اللوحة.');}
+  catch(error){if(document.getElementById('adminContent'))document.getElementById('adminContent').textContent='تعذر تحميل بيانات الإدارة. حدّث الصفحة وحاول مرة أخرى.';throw error;}
   finally{window.__tmAdminHydrating=false;}
-  renderSection();syncAdminChrome();
+  // Render the shell and its first section once, with authoritative data already available.
+  window.__tmAdminBootstrapRendering=true;
+  try{renderAdmin();performance.mark?.('tm-admin-workspace-rendered');}finally{window.__tmAdminBootstrapRendering=false;}
   // Give the browser a paint before running listeners and offline maintenance.
   requestAnimationFrame(()=>setTimeout(()=>{
     if(window.MFCloud?.auth?.currentUser?.uid!==profile.uid||currentStaff?.uid!==profile.uid)return;
-    startBookingNotifications();startAdminLiveData();window.refreshAdminAttentionAlerts?.();
+    startBookingNotifications();startAdminLiveData();scheduleInitialAdminAttention(profile.uid);
     if(navigator.onLine!==false&&window.OfflineAttendance&&window.MFCloud?.syncOfflineAttendance)syncOfflineAttendanceNow(true);
     else mergeOfflineAttendanceQueue().then(()=>renderOfflineAttendanceStatus()).catch(()=>renderOfflineAttendanceStatus());
   },0));

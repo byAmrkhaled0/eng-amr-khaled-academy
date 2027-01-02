@@ -49,9 +49,10 @@ test('release build normalizes immutable asset versions and keeps heavy QR code 
   const appShell = worker.slice(0, worker.indexOf('];') + 2);
 
   assert.match(build, /releaseVersion/);
-  assert.match(build, /html\.replace\(/);
+  assert.match(build, /prepareAssetRevisions/);
+  assert.match(read('scripts/asset-revisions.js'), /source\.replace\(/);
   assert.doesNotMatch(appShell, /html5-qrcode/);
-  assert.ok(worker.includes("if(cached&&url.searchParams.get('v')===ASSET_VERSION)return cached"));
+  assert.ok(worker.includes("url.searchParams.get('rev')===revision"));
   assert.match(worker, /technominds-v70-0-11-complete-report/);
 });
 

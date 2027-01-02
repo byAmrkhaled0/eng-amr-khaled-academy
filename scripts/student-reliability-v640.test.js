@@ -29,7 +29,8 @@ test('exam progress is server timed, resumable, idempotent and auto-submits once
   assert.match(app,/examClockNow\(draft\)/);
   assert.match(app,/saveSecureExamProgress/);
   assert.match(app,/autoSubmitTriggered/);
-  assert.match(app,/mf_sw_reload_deferred_v6400/);
+  assert.doesNotMatch(app,/controllerchange[^\n]*location\.reload/);
+  assert.match(app,/saveSecureExamProgress/);
   assert.match(backend,/exports\.saveExamProgress = onCall/);
   assert.match(backend,/draftAnswers/);
   assert.match(backend,/session\.draftAnswers/);

@@ -4,7 +4,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const vm=require('node:vm');
 const crypto=require('node:crypto');
-const {calculateMonthlyReport}=require('../functions/lib/monthly-report');
+const {calculateMonthlyReport,homeworkRowsForPeriod,rowMatchesMonth,dateKey}=require('../functions/lib/monthly-report');
 const {actualSessionsForStudent,membershipAt}=require('../functions/lib/monthly-report');
 const {normalizeUnifiedResults}=require('../functions/lib/portal-results');
 
@@ -154,14 +154,15 @@ function leaderboardHarness(){
   function query(name){const filters=[];return {where(field,op,value){filters.push([field,op,value]);return this;},limit(){return this;},async get(){return snap((data[name]||[]).filter(row=>filters.every(([field,op,value])=>op==='=='?row[field]===value:op==='>='?row[field]>=value:row[field]<value)));}};}
   const db={collection:name=>({where:(field,op,value)=>query(name).where(field,op,value),doc:()=>({get:async()=>({exists:true,data:()=>name==='settings'?{}:{}})})})};
   const leaderboardStateRef={get:async()=>({exists:true,data:()=>({version})})};
-  const context={db,leaderboardStateRef,leaderboardCacheByPeriod:new Map(),
+  const context={db,leaderboardStateRef,leaderboardCacheByPeriod:new Map(),leaderboardRequests:new Map(),
     ACADEMIC_GRADES:['برمجة'],PAYMENT_MONTH_NAMES:['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'],
     cairoDateKey:value=>value instanceof Date?current:value?String(value).slice(0,10):current,
     normalizeCode:value=>String(value||''),text:value=>String(value||''),canonicalAcademicLabel:value=>value,
-    calculateMonthlyReport,actualSessionsForStudent,membershipAt,normalizeUnifiedResults,
+    calculateMonthlyReport,actualSessionsForStudent,membershipAt,normalizeUnifiedResults,homeworkRowsForPeriod,rowMatchesMonth,dateKey,
     leaderboardRecordDate:row=>String(row.submittedAt||row.date||row.examDate||row.createdAt||''),
     assignmentIsReleased:()=>true,learningTargetMatchesStudent:()=>true,contentAvailableAfterStudentJoined:()=>true,
     publicStudentName:value=>value,
+    reportReferencedDocuments:async(name,ids,known=[])=>{const rows=new Map(known.map(row=>[String(row.id),row]));for(const row of data[name]||[])if(row.id&&!rows.has(String(row.id)))rows.set(String(row.id),row);return [...new Set([...known.map(row=>String(row.id)),...ids.map(String)])].filter(id=>rows.has(id)).map(id=>rows.get(id));},
     fetchAllCollectionDocuments:async(name,configure=q=>q)=>configure(query(name)).get(),
     HttpsError:class extends Error{}};
   vm.runInNewContext(`${code}\nthis.getRows=leaderboardRowsForPeriod;`,context);
